@@ -7,6 +7,7 @@
 
 #include <doctest/doctest.h>
 
+#include <optional>
 #include <string_view>
 
 using namespace dmm::app::ui::menu;
@@ -597,7 +598,7 @@ TEST_CASE("the menu's help text can be hidden, kept with the preferences")
 TEST_CASE("the speaker amplifier can stay on, kept with the preferences")
 {
     const std::span<const Row> audio = info(Group::Audio).rows;
-    REQUIRE(audio.size() == 2);
+    REQUIRE(audio.size() == 4);
     CHECK(audio[1].item == Item::SpeakerAmplifier);
     CHECK(parentOf(Group::Audio).group == Group::Settings);
     CHECK(info(Group::Settings).rows[0].group == Group::Audio);
@@ -631,4 +632,47 @@ TEST_CASE("a choice keeps all 16 characters of a name with two-byte letters")
     CHECK(c.text(0).view() == "ÅÄÖåäöÜüÉéØøÆæßñ");
     CHECK(c.text(1).view() == "Zone 12345678901");
     CHECK(c.textLength(0) == 16);
+}
+
+TEST_CASE("the microphone gains follow the codeplug's level until set in dB, FM to a lower top")
+{
+    Settings s;
+    s.plugDmrMicGainDb = 14;
+    s.plugFmMicGainDb = 18;
+    CHECK(keptIn(Item::DmrMicGain) == Kept::Preferences);
+    CHECK(choiceOf(Item::DmrMicGain, s) == FromCodeplug + 14);
+    CHECK(valueText(Item::DmrMicGain, choiceOf(Item::DmrMicGain, s)).view() == "Plug +14 dB");
+
+    Choices c;
+    REQUIRE(listChoices(Item::DmrMicGain, c, s));
+    CHECK(c.size() == 32);
+    CHECK(c.value(0) == FromCodeplug + 14);
+    CHECK(c.text(0).view() == "Codeplug +14 dB");
+    CHECK(c.text(1).view() == "+0 dB");
+    CHECK(c.value(31) == 30);
+    CHECK(styleOf(c) == Style::Spinner);
+    REQUIRE(listChoices(Item::FmMicGain, c, s));
+    CHECK(c.size() == 26);
+    CHECK(c.text(0).view() == "Codeplug +18 dB");
+    CHECK(c.value(25) == 24);
+
+    setChoice(Item::FmMicGain, 12, s);
+    CHECK(s.fmMicGainDb == std::optional<std::uint8_t>(12));
+    CHECK(valueText(Item::FmMicGain, choiceOf(Item::FmMicGain, s)).view() == "+12 dB");
+    CHECK(!s.dmrMicGainDb.has_value());
+    setChoice(Item::FmMicGain, FromCodeplug + 18, s);
+    CHECK(!s.fmMicGainDb.has_value());
+}
+
+TEST_CASE("Settings opens Audio with the two microphone gains last")
+{
+    Navigator nav;
+    nav.open(Group::Settings);
+    REQUIRE(nav.current().group == Group::Audio);
+    CHECK(nav.press(Key::Menu) == Step::Opened);
+    CHECK(groupTitle(Group::Audio).view() == "Settings > Audio");
+    moveTo(nav, 2);
+    CHECK(nav.current().item == Item::DmrMicGain);
+    CHECK(nav.press(Key::Down) == Step::Moved);
+    CHECK(nav.current().item == Item::FmMicGain);
 }

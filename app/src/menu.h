@@ -8,12 +8,14 @@
 #include "dmm/services/home_screen.h"
 #include "dmm/services/input.h"
 #include "dmm/services/key_lock.h"
+#include "dmm/services/microphone_gain.h"
 #include "dmm/services/power_level.h"
 #include "dmm/services/settings_store.h"
 #include "dmm/services/volume_range.h"
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string_view>
 
@@ -41,6 +43,8 @@ enum class Item : std::uint8_t
     Backlight,
     BacklightTime,
     MenuHelp, // the panel about the chosen row, shown or not
+    DmrMicGain,
+    FmMicGain,
     KeyLock,
     AutoLock,
     BatterySave,
@@ -173,7 +177,17 @@ struct Settings
     bool menuHelp = true;
     bool keepAmplifier = false;
     services::VolumeRange volumeRange = services::VolumeRange::AllRound;
+    /// Microphone gain in dB on DMR and on FM channels; none follows the
+    /// codeplug's level, whose gain the plug values give.
+    std::optional<std::uint8_t> dmrMicGainDb;
+    std::optional<std::uint8_t> fmMicGainDb;
+    std::uint8_t plugDmrMicGainDb = services::microphone_gain::StandardDb;
+    std::uint8_t plugFmMicGainDb = services::microphone_gain::StandardDb;
 };
+
+/// A microphone gain choice of FromCodeplug + N follows the codeplug's
+/// level, N dB; a choice below FromCodeplug is that many dB.
+inline constexpr std::int32_t FromCodeplug = 0x100;
 
 /// Where a setting is kept: the general settings, the radio's own
 /// preferences, both, the channel in use, or nowhere.
@@ -236,9 +250,10 @@ private:
     std::size_t m_count = 0;
 };
 
-/// Lists @p item's choices into @p out; false for an item whose choices
-/// come from the codeplug (the roaming zones), which the caller lists.
-bool listChoices(Item item, Choices &out);
+/// Lists @p item's choices into @p out, those that depend on the settings
+/// as in @p s; false for an item whose choices come from the codeplug (the
+/// roaming zones), which the caller lists.
+bool listChoices(Item item, Choices &out, const Settings &s = {});
 /// Adds @p inUse to @p item's choices in @p out where the radio shows it
 /// but does not offer it (a squelch type set from the PC), so the value
 /// screen opens on it and Menu there keeps it.

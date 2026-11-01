@@ -193,7 +193,8 @@ flashed back the same way at any time, `dmm-radio flash --wait 600
 The menu lists what is used while operating first: Channel (squelch,
 squelch type, power), Roaming (on or off, status, roaming zone), GPS
 (on or off, status, satellite systems) and Display (brightness, light
-time, help text). Settings holds the setup in groups: Home screen (a
+time, help text). Settings holds the setup in groups: Audio (volume
+range, speaker amplifier, DMR and FM microphone gain), Home screen (a
 preset, or what each row shows, and what Up and Down do), Keys (what
 the lock covers, auto lock), Battery (battery save) and Clock (time
 zone).

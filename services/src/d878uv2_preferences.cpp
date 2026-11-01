@@ -4,6 +4,7 @@
 #include "dmm/services/d878uv2_preferences.h"
 
 #include "dmm/lib/crc32.h"
+#include "dmm/services/microphone_gain.h"
 
 #include <algorithm>
 
@@ -39,7 +40,10 @@ constexpr std::size_t HomeUpDownAt = FieldsAt + 7;
 constexpr std::size_t KeepAmplifierAt = FieldsAt + 8;
 // The volume knob's range: 0 the codeplug's maximum volume, 1 full.
 constexpr std::size_t AllRoundVolumeAt = FieldsAt + 9;
-constexpr std::size_t FieldsEnd = FieldsAt + 10;
+// Microphone gain on DMR and on FM, in dB; 0xFF follows the codeplug.
+constexpr std::size_t DmrMicGainAt = FieldsAt + 10;
+constexpr std::size_t FmMicGainAt = FieldsAt + 11;
+constexpr std::size_t FieldsEnd = FieldsAt + 12;
 static_assert(FieldsEnd <= CrcAt);
 
 // The field bytes a record holds; a field past them reads as its default.
@@ -67,6 +71,12 @@ public:
     {
         const auto b = byte(at);
         return b && *b < static_cast<std::uint8_t>(E::Count) ? static_cast<E>(*b) : fallback;
+    }
+    /// 0 to @p max; anything else gives none.
+    std::optional<std::uint8_t> upTo(std::size_t at, int max) const
+    {
+        const auto b = byte(at);
+        return b && *b <= max ? b : std::nullopt;
     }
 
 private:
@@ -101,6 +111,8 @@ std::optional<RadioPreferences> decodePreferences(std::span<const std::uint8_t, 
     p.upDown = f.choice(HomeUpDownAt, d.upDown);
     p.keepAmplifier = f.flag(KeepAmplifierAt, d.keepAmplifier);
     p.allRoundVolume = f.flag(AllRoundVolumeAt, d.allRoundVolume);
+    p.dmrMicGainDb = f.upTo(DmrMicGainAt, microphone_gain::MaxDigitalDb);
+    p.fmMicGainDb = f.upTo(FmMicGainAt, microphone_gain::MaxFmDb);
     return p;
 }
 
@@ -120,6 +132,8 @@ void encodePreferences(const RadioPreferences &p, std::span<std::uint8_t, Prefer
     record[HomeUpDownAt] = static_cast<std::uint8_t>(p.upDown);
     record[KeepAmplifierAt] = p.keepAmplifier ? 1 : 0;
     record[AllRoundVolumeAt] = p.allRoundVolume ? 1 : 0;
+    record[DmrMicGainAt] = p.dmrMicGainDb.value_or(0xFF);
+    record[FmMicGainAt] = p.fmMicGainDb.value_or(0xFF);
     const std::uint32_t crc = lib::crc32(record.data(), CrcAt);
     for (std::size_t i = 0; i < 4; ++i) {
         record[CrcAt + i] = static_cast<std::uint8_t>(crc >> (8 * i));
