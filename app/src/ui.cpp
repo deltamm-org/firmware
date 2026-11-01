@@ -28,6 +28,7 @@
 #include <algorithm>
 #include <array>
 #include <iterator>
+#include <optional>
 #include <string_view>
 
 namespace dmm::app::ui {
@@ -497,6 +498,38 @@ std::uint8_t roamingZone = services::RoamingSettings::NoZone;
 std::size_t roamingSites = 0;
 // Auto roaming: the codeplug's choice at start, then the menu's.
 bool autoRoaming = false;
+// Microphone gain on DMR and FM: the codeplug's levels in dB, and the dB
+// set on the radio, which wins.
+std::uint8_t plugDmrMicGainDb = services::microphone_gain::StandardDb;
+std::uint8_t plugFmMicGainDb = services::microphone_gain::StandardDb;
+std::optional<std::uint8_t> dmrMicGainDb;
+std::optional<std::uint8_t> fmMicGainDb;
+
+void postMicrophoneGain()
+{
+    radio::post(radio::MicrophoneGain{static_cast<std::int8_t>(dmrMicGainDb.value_or(plugDmrMicGainDb)),
+        static_cast<std::int8_t>(fmMicGainDb.value_or(plugFmMicGainDb))});
+}
+
+// "+20 dB", or "codeplug" for none.
+lib::StaticString<10> keptGainText(std::optional<std::uint8_t> db)
+{
+    lib::StaticString<10> t;
+    if (db) {
+        t << '+' << *db << " dB";
+    } else {
+        t << "codeplug";
+    }
+    return t;
+}
+
+// "microphone gain: DMR +8 dB (codeplug), FM +20 dB".
+void logMicrophoneGain()
+{
+    log::info("ui") << "microphone gain: DMR +" << dmrMicGainDb.value_or(plugDmrMicGainDb) << " dB"
+                    << (dmrMicGainDb ? "" : " (codeplug)") << ", FM +" << fmMicGainDb.value_or(plugFmMicGainDb) << " dB"
+                    << (fmMicGainDb ? "" : " (codeplug)");
+}
 struct RoamState
 {
     bool searching = false;
@@ -868,9 +901,10 @@ void uiMain(void *)
             if (selector.settings().voiceEnhancement) {
                 radio::post(radio::VoiceEnhancement{true});
             }
-            radio::post(radio::MicrophoneGain{
-                static_cast<std::int8_t>(services::microphone_gain::fromLevel(selector.settings().dmrMicrophoneLevel)),
-                static_cast<std::int8_t>(services::microphone_gain::fromLevel(selector.settings().fmMicrophoneLevel))});
+            plugDmrMicGainDb =
+                static_cast<std::uint8_t>(services::microphone_gain::fromLevel(selector.settings().dmrMicrophoneLevel));
+            plugFmMicGainDb =
+                static_cast<std::uint8_t>(services::microphone_gain::fromLevel(selector.settings().fmMicrophoneLevel));
             gpsAtStart = selector.settings().gps;
             gpsSystems = selector.settings().gpsSystems;
             gpsSystemsRead = selector.settings().gpsSystemsRead;
@@ -895,8 +929,11 @@ void uiMain(void *)
             keepAmplifier = p->keepAmplifier;
             audio::setKeepAmplifier(keepAmplifier);
             allRoundVolume = p->allRoundVolume;
+            dmrMicGainDb = p->dmrMicGainDb;
+            fmMicGainDb = p->fmMicGainDb;
         }
         audio::setVolumeRange(volumeRange());
+        postMicrophoneGain();
     }
 
     View view = View::Start;
@@ -1109,6 +1146,10 @@ void uiMain(void *)
         s.menuHelp = menuHelp;
         s.keepAmplifier = keepAmplifier;
         s.volumeRange = volumeRange();
+        s.dmrMicGainDb = dmrMicGainDb;
+        s.fmMicGainDb = fmMicGainDb;
+        s.plugDmrMicGainDb = plugDmrMicGainDb;
+        s.plugFmMicGainDb = plugFmMicGainDb;
         return s;
     };
     // A row's value: the setting's, or the state of what the row opens.
@@ -1309,6 +1350,8 @@ void uiMain(void *)
             p.upDown = homeUpDown;
             p.keepAmplifier = keepAmplifier;
             p.allRoundVolume = allRoundVolume;
+            p.dmrMicGainDb = dmrMicGainDb;
+            p.fmMicGainDb = fmMicGainDb;
             settingsStore->keepPreferences(p, os::nowMs());
         }
     };
@@ -1470,6 +1513,11 @@ void uiMain(void *)
             log::info("ui") << "up/down "
                             << menu::valueText(menu::Item::HomeUpDown, menu::choiceOf(menu::Item::HomeUpDown, s)).view();
         }
+        if (s.dmrMicGainDb != was.dmrMicGainDb || s.fmMicGainDb != was.fmMicGainDb) {
+            dmrMicGainDb = s.dmrMicGainDb;
+            fmMicGainDb = s.fmMicGainDb;
+            postMicrophoneGain();
+        }
         if (channel) {
             useChannel(false);
         }
@@ -1560,7 +1608,7 @@ void uiMain(void *)
             break;
         case Step::Choose: {
             const menu::Item item = menuNav.current().item;
-            if (!menu::listChoices(item, menuNav.choices())) {
+            if (!menu::listChoices(item, menuNav.choices(), menuSettings())) {
                 listCodeplugChoices(item, menuNav.choices());
             }
             const std::int32_t inUse = menu::choiceOf(item, menuSettings());
@@ -1951,6 +1999,22 @@ void uiMain(void *)
                                toRadio(radio::RoamAutomatic{autoRoaming});
                                keepSettings();
                            },
+                           [&](const MicrophoneGain &g) {
+                               auto set = [](std::int8_t db, std::optional<std::uint8_t> &kept) {
+                                   if (db == MicrophoneGain::Unchanged) {
+                                       return false;
+                                   }
+                                   kept = db == MicrophoneGain::FromCodeplug ? std::nullopt
+                                                                             : std::optional(static_cast<std::uint8_t>(db));
+                                   return true;
+                               };
+                               const bool dmr = set(g.dmrDb, dmrMicGainDb);
+                               if (set(g.fmDb, fmMicGainDb) || dmr) {
+                                   postMicrophoneGain();
+                                   keepPreferences();
+                               }
+                               logMicrophoneGain();
+                           },
                            [&](const KeyLockSettings &s) {
                                keyLock.setSettings(s.settings);
                                refreshLockMark();
@@ -2003,7 +2067,10 @@ void uiMain(void *)
                                                    << static_cast<int>(h.bottom) << ", menu help "
                                                    << (p->menuHelp ? "on" : "off") << ", up/down "
                                                    << static_cast<int>(p->upDown) << ", speaker amplifier "
-                                                   << (p->keepAmplifier ? "stays on" : "auto");
+                                                   << (p->keepAmplifier ? "stays on" : "auto") << ", volume range "
+                                                   << (p->allRoundVolume ? "all-round" : "by the codeplug") << ", mic gain DMR "
+                                                   << keptGainText(p->dmrMicGainDb).view() << ", FM "
+                                                   << keptGainText(p->fmMicGainDb).view();
                                } else {
                                    log::info("ui") << "no preferences record";
                                }

@@ -165,6 +165,10 @@ struct RadioPreferences
     /// The volume knob spans the all-round range; else the codeplug's maximum
     /// volume limits it.
     bool allRoundVolume = true;
+    /// Microphone gain in dB (microphone_gain) on DMR and on FM channels;
+    /// none follows the codeplug's level.
+    std::optional<std::uint8_t> dmrMicGainDb;
+    std::optional<std::uint8_t> fmMicGainDb;
 };
 
 /// One repeater of a roaming zone.
