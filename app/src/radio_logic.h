@@ -178,7 +178,7 @@ inline bool endsTransmission(const Message &message)
             [](const SpeakerVolume &) { return false; },
             [](const GpsPower &) { return false; },
             [](const Microphone &) { return false; },
-            [](const FmMicrophoneLevel &) { return false; },
+            [](const MicrophoneGain &) { return false; },
             [](const FmTransmitFrequency &) { return false; },
             [](const FmPower &) { return false; },
             [](const FmTimeout &) { return false; },

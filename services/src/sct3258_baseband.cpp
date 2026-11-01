@@ -293,6 +293,10 @@ bool Sct3258Baseband::writeTransmit()
 {
     m_transmitLevels = true;
     m_converterSent.reset();
+    if (m_audio.microphoneGain != nullptr &&
+        !write(m_audio.microphoneGain(m_vocoder == Sct3258::VocoderDigital ? m_digitalMicGainDb : m_analogMicGainDb))) {
+        return false;
+    }
     return write(m_audio.transmit);
 }
 
@@ -798,6 +802,12 @@ bool Sct3258Baseband::setMicrophone(bool on)
         return false;
     }
     return on ? writeTransmit() : writeReceive();
+}
+
+void Sct3258Baseband::setMicrophoneGain(int digitalDb, int analogDb)
+{
+    m_digitalMicGainDb = microphone_gain::clampDigital(digitalDb);
+    m_analogMicGainDb = microphone_gain::clampFm(analogDb);
 }
 
 bool Sct3258Baseband::write(std::span<const CodecWrite> writes)

@@ -5,6 +5,7 @@
 
 #include "dmm/drivers/baseband/sct3258.h"
 #include "dmm/services/baseband.h"
+#include "dmm/services/microphone_gain.h"
 #include "dmm/services/volume_range.h"
 
 #include <array>
@@ -34,6 +35,8 @@ public:
         std::uint8_t reg;
         std::uint8_t value;
     };
+    /// The codec writes for one microphone gain.
+    using MicrophoneGainWrites = std::array<CodecWrite, 2>;
 
     /// The codec as the board wires it.
     struct Audio
@@ -42,9 +45,9 @@ public:
         std::uint8_t codec;
         /// Turns the microphone off: at start and after transmit.
         std::span<const CodecWrite> receive;
-        /// Connects the microphone for transmit, in order. It also sets the
-        /// converter's level to the transmitter, which the speaker volume
-        /// shares in receive.
+        /// Connects the microphone for transmit, in order, after the
+        /// microphone gain's writes. It also sets the converter's level to
+        /// the transmitter, which the speaker volume shares in receive.
         std::span<const CodecWrite> transmit;
         /// The speaker volume: the driver gain, with its muted value, and
         /// the converter's digital level before it.
@@ -81,6 +84,9 @@ public:
             float levelDb;
         };
         std::array<EqualizerBand, 3> transmitEqualizer{};
+        /// The codec writes for a microphone gain in dB (microphone_gain);
+        /// nullptr: the transmit writes alone set the gain.
+        MicrophoneGainWrites (*microphoneGain)(int db) = nullptr;
     };
 
     /// The radio's calibrated values for the chip and codec.
@@ -132,6 +138,7 @@ public:
     bool setCarrier(bool present);
     bool stopReceiving();
     bool setMicrophone(bool on);
+    void setMicrophoneGain(int digitalDb, int analogDb);
     /// Also switches the vocoder over (a few seconds the first time) and
     /// sets the DMR call options once after start().
     bool setDigital(const dmr::ChannelSettings &settings, std::uint32_t receiveHz, std::uint32_t transmitHz, bool repeater);
@@ -171,7 +178,7 @@ private:
     const Audio::SpeakerLevel &speakerLevel() const;
     /// The codec's receive levels, at start and after transmit.
     bool writeReceive();
-    /// Connects the microphone and sets the transmit levels.
+    /// The microphone gain for the current mode, then the transmit writes.
     bool writeTransmit();
     /// The converter's level for the volume, if it changes.
     bool writeSpeakerConverter();
@@ -201,6 +208,8 @@ private:
     bool m_digitalSet = false;
     std::optional<DigitalTrims> m_digitalTrimsSent;
     std::uint8_t m_colourCodeSent = 0;
+    int m_digitalMicGainDb = microphone_gain::StandardDb;
+    int m_analogMicGainDb = microphone_gain::StandardDb;
 };
 
 } // namespace dmm::services
