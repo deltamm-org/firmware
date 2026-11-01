@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Tommi Tauriainen
 
 #include "dmm/drivers/baseband/sct3258.h"
+#include "dmm/drivers/baseband/tlv320aic3204.h"
 #include "fake_sct3258.h"
 
 #include <doctest/doctest.h>
@@ -323,4 +324,22 @@ TEST_CASE("an answer marked as a far-end report is taken; the event before it is
     CHECK_FALSE(sct.lastWait().answerMarkedFarEnd);
     REQUIRE(sct.nextReport(r));
     CHECK(r.fields[0] == 0x7F);
+}
+
+TEST_CASE("the codec's microphone amplifier and AGC codes count half dB steps within their ranges")
+{
+    namespace aic = dmm::drivers::baseband::tlv320aic3204;
+    CHECK(aic::micPgaVolume(0) == 0);
+    CHECK(aic::micPgaVolume(8) == 16);
+    CHECK(aic::micPgaVolume(16) == 32);
+    CHECK(aic::micPgaVolume(30) == 60);
+    CHECK(aic::micPgaVolume(60) == 94); // 47 dB, below the 47.5 dB top
+    CHECK(aic::micPgaVolume(-3) == 0);
+    CHECK(aic::agcMaxGain(16) == 32);
+    CHECK(aic::agcMaxGain(24) == 48);
+    CHECK(aic::agcMaxGain(58) == 116);
+    CHECK(aic::agcMaxGain(70) == 116);
+    CHECK((aic::AgcOn | aic::AgcTargetMinus10Db) == 0xA0);
+    CHECK(aic::hplDb(-6) == 0x3A);
+    CHECK(aic::hplDb(23) == 23);
 }

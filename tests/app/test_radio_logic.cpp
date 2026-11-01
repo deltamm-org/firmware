@@ -149,7 +149,7 @@ TEST_CASE("a transmission goes on through volume, GPS power and settings for the
     CHECK_FALSE(endsTransmission(Nudge{}));
     CHECK_FALSE(endsTransmission(BatterySave{1}));
     CHECK_FALSE(endsTransmission(Microphone{false}));
-    CHECK_FALSE(endsTransmission(FmMicrophoneLevel{2}));
+    CHECK_FALSE(endsTransmission(MicrophoneGain{16, 16}));
     CHECK_FALSE(endsTransmission(FmPower{dmm::services::PowerLevel::High}));
     CHECK_FALSE(endsTransmission(FmTone{true, {}}));
     CHECK_FALSE(endsTransmission(RoamAutomatic{true}));

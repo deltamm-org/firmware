@@ -40,8 +40,8 @@ public:
     void keepLocked() {}
     void logStatus(std::string_view what) { dmm::services::log::info("sim") << what; }
     void setMicrophoneMuted(bool) {}
+    void setMicrophoneGain(int) {}
     void setGpsPower(bool) {}
-    void setMicrophoneLevel(unsigned) {}
     void switchOff()
     {
         dmm::services::log::info("sim") << "transceiver off";
