@@ -28,8 +28,9 @@ public:
         Log = 8,      // the rows of the log screen
         Notice = 16,  // the notice over the screen
         Channel = 32, // the channel in use, for the radio
+        Text = 64,    // the text being written
     };
-    static constexpr std::uint8_t Drawing = Whole | List | Menu | Log | Notice;
+    static constexpr std::uint8_t Drawing = Whole | List | Menu | Log | Notice | Text;
     /// The longest pause kept after a drawing, however long it took.
     static constexpr std::uint32_t MaxPauseMs = 250;
     /// While messages keep coming, what was asked for is carried out at

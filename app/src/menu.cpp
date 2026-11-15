@@ -22,11 +22,11 @@ constexpr Row SettingsRows[] = {Group::Audio, Group::Home, Group::Keys, Group::B
 constexpr Row DisplayRows[] = {Item::Backlight, Item::BacklightTime, Item::MenuHelp};
 // The key test, for bringing up a radio, only in builds that have it.
 #ifdef DMM_KEY_TEST
-constexpr Row ToolsRows[] = {Item::Log, Item::KeyTest, Item::Version};
-constexpr std::string_view ToolsAbout = "The log, the key test and the version";
+constexpr Row ToolsRows[] = {Item::Log, Item::KeyTest, Item::TextInput, Item::Version};
+constexpr std::string_view ToolsAbout = "Log, key test, text input, version";
 #else
-constexpr Row ToolsRows[] = {Item::Log, Item::Version};
-constexpr std::string_view ToolsAbout = "The log and the version";
+constexpr Row ToolsRows[] = {Item::Log, Item::TextInput, Item::Version};
+constexpr std::string_view ToolsAbout = "The log, text input and the version";
 #endif
 constexpr Row HomeRows[] = {Item::HomePreset, Item::HomeTop, Item::HomeClock, Item::HomeBig, Item::HomeMiddle,
     Item::HomeBeside, Item::HomeBottom, Item::HomeUpDown};
@@ -82,6 +82,7 @@ constexpr ItemInfo Items[] = {
     {"Volume range", "All-round: quiet to loud; others set how loud", Kind::Value},
     {"Log", "The radio's log; hold Exit for the next screen", Kind::Screen},
     {"Key test", "Shows each key pressed; hold Exit for the next", Kind::Screen},
+    {"Text input", "Writing with the keys, with predictive text", Kind::Screen},
     {"Version", "The firmware's version and time since start", Kind::Info},
 };
 static_assert(std::size(Items) == static_cast<std::size_t>(Item::Count));
@@ -333,6 +334,7 @@ Kept keptIn(Item item)
     case Item::GpsStatus:
     case Item::Log:
     case Item::KeyTest:
+    case Item::TextInput:
     case Item::Version:
     case Item::Count:
         break;
@@ -426,6 +428,7 @@ std::int32_t choiceOf(Item item, const Settings &s)
     case Item::GpsStatus:
     case Item::Log:
     case Item::KeyTest:
+    case Item::TextInput:
     case Item::Version:
     case Item::Count:
         break;
@@ -521,6 +524,7 @@ void setChoice(Item item, std::int32_t value, Settings &s)
     case Item::GpsStatus:
     case Item::Log:
     case Item::KeyTest:
+    case Item::TextInput:
     case Item::Version:
     case Item::Count:
         break;

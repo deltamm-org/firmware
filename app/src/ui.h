@@ -34,6 +34,10 @@ struct ShowLog
 struct ShowKeyTest
 {
 };
+/// The text input test.
+struct ShowTextInput
+{
+};
 /// Between the key test and the log.
 struct ToggleView
 {
@@ -178,7 +182,7 @@ struct Gps
     bool asleep;
 };
 
-using Message = std::variant<Backlight, BacklightTime, ShowTestPattern, ShowLog, ShowKeyTest, ToggleView, PanelPower, Keys, KeyEvent, EncoderClicks,
+using Message = std::variant<Backlight, BacklightTime, ShowTestPattern, ShowLog, ShowKeyTest, ShowTextInput, ToggleView, PanelPower, Keys, KeyEvent, EncoderClicks,
     EncoderRaw, Volume, Battery, SwitchingOff, Transmitting, Receiving, DmrCall, Roaming, ShowStandby, SetKeyLock, BatterySave, SetAutoRoaming, MicrophoneGain, KeyLockSettings, KeyLockReport, SelectChannel, SettingsReport, Notice, PcWriting, Gps>;
 
 /// Starts the ui task, which owns @p display.
