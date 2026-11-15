@@ -59,6 +59,12 @@ and DMR, or follows the codeplug's maximum volume. Microphone gain in dB
 for FM and for DMR, or the codeplug's levels. The speaker amplifier can
 stay on between sounds, so an earpiece does not pop.
 
+**Text input.** Text written on the keypad as on classic mobile phones,
+with predictive text in English and Finnish: one press per letter, the
+likeliest word first, likely longer words offered, and suggestions for
+many words the dictionary lacks. Until a feature needs text, Menu >
+Tools > Text input tries it out (`docs/predictive-text.md`).
+
 **Battery.** Battery save cycles the receiver while the radio is idle,
 with the codeplug's setting, and the backlight goes off after its light
 time. A battery monitor, and auto power-off after a time without use
@@ -122,6 +128,10 @@ If a configure failed, for example before the toolchain was found,
 configure again from scratch with `--fresh` (or delete the build folder):
 a failed first configure can leave the build without optimisation, and
 such firmware does not start.
+
+Predictive text uses the word lists in `third_party/words` (ODC-By
+1.0); `-DDMM_WORDS_EN=...` and `-DDMM_WORDS_FI=...` give others.
+`docs/predictive-text.md` has the details.
 
 The D878UVII's DMR baseband chip, the SCT3258, needs a 2 KB boot program
 made for that chip, loaded into it at every power-on. The build takes it
@@ -222,6 +232,30 @@ The GPS mark in the status bar, shown while the GPS is on:
 | Grey | is searching for satellites |
 | Amber | sleeps between fixes (battery save on) |
 | Red | sends no data |
+
+### Writing text
+
+Press each letter's key once, without minding which letter comes out: the
+word settles as it grows. For "antenna" press 2 6 8 3 6 6 2, then 0 for a
+space.
+
+| Key | Does |
+| --- | --- |
+| 2-9 | A letter; held, the digit |
+| 0 | A space, which also ends the word |
+| 1 | Punctuation; inside a word an apostrophe, as in "don't" |
+| * | Another word for the same keys; after the last one, spell the word with repeated presses and press Menu to keep it |
+| * after a word, or held | The symbols: move with the knob, Up and Down or 2, 4, 6 and 8, and take one with Menu. * and # there write themselves |
+| # | Abc, abc or ABC; twice quickly, prediction on or off; held, numbers and back |
+| Down | Takes the longer word when its end shows dimmed, else moves the cursor |
+| Up, knob | Move the cursor |
+| Exit | Deletes a letter; held, goes on, soon by whole words; on an empty text, leaves |
+| P1 | Options: prediction, language, clear the text |
+| Menu | Accepts the text |
+
+With prediction off, or in a language without a dictionary, press a key
+several times to step through its letters: 2 twice for "b".
+`docs/predictive-text.md` tells more.
 
 ## Programming the codeplug
 
