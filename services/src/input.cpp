@@ -18,7 +18,7 @@ namespace {
 
 bool repeats(Key key)
 {
-    return key == Key::Up || key == Key::Down;
+    return key == Key::Up || key == Key::Down || key == Key::Exit;
 }
 
 bool reached(os::Ticks now, os::Ticks at)

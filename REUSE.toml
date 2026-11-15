@@ -16,6 +16,7 @@ path = [
     ".clang-tidy",
     ".gitignore",
     ".github/**",
+    "tests/data/**",
 ]
 SPDX-FileCopyrightText = "2026 Tommi Tauriainen"
 SPDX-License-Identifier = "MIT"

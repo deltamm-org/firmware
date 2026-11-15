@@ -84,7 +84,7 @@ public:
         Release,
         /// Held for LongPressMs; Release still follows.
         LongPress,
-        /// While Up or Down is held, after RepeatDelayMs, every RepeatMs.
+        /// While Up, Down or Exit is held, after RepeatDelayMs, every RepeatMs.
         Repeat,
     };
 
