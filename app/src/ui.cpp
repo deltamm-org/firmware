@@ -11,6 +11,7 @@
 #include "radio.h"
 #include "standby.h"
 #include "system.h"
+#include "text_input.h"
 #include "ui_pacer.h"
 
 #include "dmm/lib/variant.h"
@@ -23,6 +24,7 @@
 #include "dmm/services/log.h"
 #include "dmm/services/microphone_gain.h"
 #include "dmm/services/power.h"
+#include "dmm/services/text_editor.h"
 #include "dmm/version.h"
 
 #include <algorithm>
@@ -450,6 +452,8 @@ enum class View : std::uint8_t
     KeyTest,
     Updating, // the PC writes to the radio
     Message,
+    TextInput,   // the text input test, from the menu
+    TextOptions, // its options
 };
 
 // The radio's working channel, from the codeplug; nullptr without one.
@@ -464,6 +468,30 @@ bool isList(View v)
 {
     return v == View::ZonePicker || v == View::RoamStatus || v == View::Menu;
 }
+
+// Any language has a dictionary in this build.
+bool hasDictionary()
+{
+    const std::span<const TextLanguage> languages = textLanguages();
+    return std::any_of(languages.begin(), languages.end(), [](const TextLanguage &l) { return l.dictionary != nullptr; });
+}
+
+// The text input test.
+TextEditor textEditor;
+TextInputScreen textScreen;
+std::size_t textLanguage = 0;
+// Its options: the row chosen, and the value screen open for it, whose
+// choices are in the menu's.
+enum TextOption : std::uint8_t
+{
+    Prediction,
+    Language,
+    ClearText,
+    TextOptionCount,
+};
+int textOption = 0;
+bool textChoosing = false;
+int textChoice = 0;
 
 int backlightLevel = DefaultBacklight;
 std::uint16_t backlightS = 0; // 0 = always on
@@ -1270,10 +1298,30 @@ void uiMain(void *)
     auto listHint = [&]() -> std::string_view {
         return view == View::RoamStatus ? "Menu: search   Exit: back" : "Menu: use   Exit: back";
     };
+    auto textOptionInUse = [&] {
+        return textOption == Prediction ? (textEditor.predictive() ? 1 : 0) : static_cast<int>(textLanguage);
+    };
+    auto drawTextOptions = [&] {
+        if (textChoosing) {
+            drawValueScreen(d, textOption == Prediction ? "Text > Prediction" : "Text > Language", menuNav.choices(),
+                static_cast<std::size_t>(textChoice), static_cast<std::size_t>(textOptionInUse()), "Menu: set   Exit: back");
+            return;
+        }
+        const bool canPredict = textEditor.canPredict();
+        const ListRow rows[TextOptionCount] = {
+            {"Prediction", !canPredict ? "N/A" : textEditor.predictive() ? "On"
+                                                                         : "Off"},
+            {"Language", textEditor.language().name},
+            {"Clear text", {}},
+        };
+        drawListScreen(d, "Text > Options", rows, 0, TextOptionCount, static_cast<std::size_t>(textOption),
+            textOption == Prediction && !canPredict ? "Exit: back" : textOption == ClearText ? "Menu: clear   Exit: back"
+                                                                                             : "Menu: change   Exit: back");
+    };
     // The whole screen for the view; only through the pacer.
     auto drawView = [&] {
         const bool radioScreen =
-            view == View::Standby || isList(view) || view == View::Gps;
+            view == View::Standby || isList(view) || view == View::Gps || view == View::TextInput || view == View::TextOptions;
         barHeader(radioScreen);
         if (view == View::Standby && heard.shown) {
             standby.drawCall(d, standbyState(), callInfo());
@@ -1303,6 +1351,14 @@ void uiMain(void *)
             keyTest.draw(d);
         } else if (view == View::Updating) {
             drawUpdating(d, pcWrite, os::nowMs() / UpdatingStepMs, true);
+        } else if (view == View::TextInput) {
+            standby.drawStatus(d, standbyState());
+            drawBattery(d);
+            textScreen.draw(d, StandbyScreen::StatusH, textEditor, "Text input", keyText(Key::Front1));
+        } else if (view == View::TextOptions) {
+            standby.drawStatus(d, standbyState());
+            drawBattery(d);
+            drawTextOptions();
         }
     };
     // The whole screen is out of date; a full redraw covers any notice, so
@@ -1332,6 +1388,11 @@ void uiMain(void *)
             if ((parts & UiPacer::Log) != 0 && view == View::Log && !noticeShown) {
                 logView.draw(d, HeaderFont.height, false);
             }
+            if ((parts & UiPacer::Text) != 0 && view == View::TextInput) {
+                textScreen.draw(d, StandbyScreen::StatusH, textEditor, "Text input", keyText(Key::Front1));
+            } else if ((parts & UiPacer::Text) != 0 && view == View::TextOptions) {
+                drawTextOptions();
+            }
         }
         if (noticeShown && volumeNoticeUp) {
             drawVolumeNotice(d, volumeLevel, true);
@@ -1358,7 +1419,7 @@ void uiMain(void *)
     auto refreshLockMark = [&] {
         if (view == View::Log || view == View::KeyTest) {
             drawLockMark(d);
-        } else if (view == View::Standby || isList(view) || view == View::Gps) {
+        } else if (view == View::Standby || isList(view) || view == View::Gps || view == View::TextInput || view == View::TextOptions) {
             standby.drawStatus(d, standbyState());
             drawBattery(d);
         }
@@ -1628,6 +1689,9 @@ void uiMain(void *)
         case menu::Item::KeyTest:
             show(View::KeyTest);
             break;
+        case menu::Item::TextInput:
+            show(View::TextInput);
+            break;
         default:
             break;
         }
@@ -1674,6 +1738,94 @@ void uiMain(void *)
             break;
         case Step::Left:
             show(View::Standby);
+            break;
+        }
+    };
+    auto drawTextScreen = [&] { pacer.want(UiPacer::Text, os::nowMs()); };
+    auto moveTextOption = [&](int steps) {
+        const int n = textChoosing ? static_cast<int>(menuNav.choices().size()) : static_cast<int>(TextOptionCount);
+        int &at = textChoosing ? textChoice : textOption;
+        at = ((at + steps) % n + n) % n;
+        drawTextScreen();
+    };
+    // Menu on a row of the options.
+    auto openTextOption = [&] {
+        menu::Choices &choices = menuNav.choices();
+        switch (textOption) {
+        case Prediction:
+            if (!textEditor.canPredict()) {
+                drawTextScreen();
+                return;
+            }
+            choices.clear();
+            choices.add(0, "Off");
+            choices.add(1, "On");
+            break;
+        case ClearText:
+            textEditor.clear();
+            show(View::TextInput);
+            return;
+        default:
+            choices.clear();
+            for (const TextLanguage &l : textLanguages()) {
+                choices.add(static_cast<std::int32_t>(choices.size()), l.name);
+            }
+            break;
+        }
+        textChoosing = true;
+        textChoice = textOptionInUse();
+        show(View::TextOptions);
+    };
+    // The choice made on a value screen of the options.
+    auto setTextOption = [&] {
+        if (textOption == Prediction) {
+            textEditor.setPredictive(textChoice != 0);
+        } else if (static_cast<std::size_t>(textChoice) != textLanguage) {
+            textLanguage = static_cast<std::size_t>(textChoice);
+            textEditor.setLanguage(textLanguages()[textLanguage]);
+        }
+    };
+    auto textKey = [&](Key key, KeyDebouncer::EventType type) {
+        using Type = KeyDebouncer::EventType;
+        if (view == View::TextOptions) {
+            const bool press = type == Type::Press;
+            if ((press || type == Type::Repeat) && (key == Key::Up || key == Key::Down)) {
+                moveTextOption(key == Key::Up ? -1 : 1);
+            } else if (press && textChoosing && (key == Key::Menu || key == Key::Exit)) {
+                if (key == Key::Menu) {
+                    setTextOption();
+                }
+                textChoosing = false;
+                show(View::TextOptions);
+            } else if (press && key == Key::Exit) {
+                show(View::TextInput);
+            } else if (press && !textChoosing) {
+                // A digit opens its row, as in the menu.
+                const int row = static_cast<int>(key) - static_cast<int>(Key::Digit1);
+                if (key != Key::Menu && (row < 0 || row >= TextOptionCount)) {
+                    return;
+                }
+                if (key != Key::Menu) {
+                    textOption = row;
+                }
+                openTextOption();
+            }
+            return;
+        }
+        switch (textEditor.key(key, type, os::nowMs())) {
+        case TextEditor::Result::Changed:
+            drawTextScreen();
+            break;
+        case TextEditor::Result::Accepted: // the test only keeps the text
+        case TextEditor::Result::Leave:
+            show(View::Menu);
+            break;
+        case TextEditor::Result::Options:
+            textOption = 0;
+            textChoosing = false;
+            show(View::TextOptions);
+            break;
+        case TextEditor::Result::Unchanged:
             break;
         }
     };
@@ -1910,6 +2062,11 @@ void uiMain(void *)
                                view = View::TestPattern;
                            },
                            [&](const ShowLog &) { show(View::Log); },
+                           [&](const ShowTextInput &) {
+                               // Exit then leads to the menu row it is under.
+                               menuNav.open(menu::Group::Tools);
+                               show(View::TextInput);
+                           },
                            [&](const ShowKeyTest &) {
                                if constexpr (HasKeyTest) {
                                    show(View::KeyTest);
@@ -1964,6 +2121,10 @@ void uiMain(void *)
                                }
                                if (e.type == Type::Press) {
                                    audio::post(audio::Beep{audio::Sound::Key});
+                               }
+                               if ((view == View::TextInput || view == View::TextOptions) && e.key < Key::Side1) {
+                                   textKey(e.key, e.type);
+                                   return;
                                }
                                if (e.key == Key::Exit && e.type == Type::LongPress) {
                                    entryLength = 0;
@@ -2164,7 +2325,13 @@ void uiMain(void *)
                                    keyTest.setClicks(c.clicks);
                                }
                                refreshValues();
-                               if (channels != nullptr && moved != 0) {
+                               if (view == View::TextInput && moved != 0) {
+                                   if (textEditor.move(moved) == TextEditor::Result::Changed) {
+                                       drawTextScreen();
+                                   }
+                               } else if (view == View::TextOptions && moved != 0) {
+                                   moveTextOption(moved);
+                               } else if (channels != nullptr && moved != 0) {
                                    if (view == View::Menu) {
                                        menuStep(menuNav.turn(moved));
                                    } else if (isList(view)) {
@@ -2319,6 +2486,9 @@ void uiMain(void *)
                 lastUpdatingStep = step;
                 drawUpdating(d, pcWrite, step, false);
             }
+        }
+        if (view == View::TextInput && !noticeShown && textEditor.tick(os::nowMs()) == TextEditor::Result::Changed) {
+            drawTextScreen();
         }
         if (view == View::RoamStatus && !noticeShown) {
             const os::Ticks second = os::nowMs() / 1000;

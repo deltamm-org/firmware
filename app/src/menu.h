@@ -60,8 +60,9 @@ enum class Item : std::uint8_t
     HomeUpDown, // what Up and Down do on the home screen
     SpeakerAmplifier,
     VolumeRange,
-    Log,     // opens the log
-    KeyTest, // opens the key test
+    Log,       // opens the log
+    KeyTest,   // opens the key test
+    TextInput, // opens the text input test
     Version,
     Count,
 };

@@ -472,7 +472,7 @@ void runCommand(std::string_view command)
     log::info("console") << "> " << command;
     if (command == "help") {
         log::info("console") << "commands: help, fault, hang, restart, battery, autooff <min>, storage, peek <hex addr>, "
-                                "light 0-5, pattern, logview, keytest, panel on|off, beep <hz> <ms>, rx on|off, bb, bb restart, "
+                                "light 0-5, pattern, logview, keytest, text, panel on|off, beep <hz> <ms>, rx on|off, bb, bb restart, "
                                 "bbtone <hz> <ms>, "
                                 "fm rx|rxw <kHz[.ddd]> (12.5|25 kHz), fm off, fm sq 0-5, fm status, fm tx <kHz>|off, fm tone tx|rx off|<0.1 Hz>|d<octal>[n|i], fm power low|mid|high|turbo, fm tot <s>, fm txaudio both|bb|direct, dmr rx <kHz> <colour code> <slot 1|2, 0 = both direct>, dmr tg|pc <id>, dmr tg off, dmr id <id>, dmr level on|off, roam, roam now, roam auto on|off, ptt <100-10000 ms>, mic on|off, mic gain [dmr 0-30|codeplug, fm 0-24|codeplug] (dB, kept), log debug on|off, lock, unlock, lock status, lock set knob|keypad|side|forced on|off, lock auto <s>, save [0-2], light time <s>, settings";
         if constexpr (DebugCommands) {
@@ -523,6 +523,8 @@ void runCommand(std::string_view command)
         ui::post(ui::ShowLog{});
     } else if (command == "keytest") {
         ui::post(ui::ShowKeyTest{});
+    } else if (command == "text") {
+        ui::post(ui::ShowTextInput{});
     } else if (command == "dmr level on" || command == "dmr level off") {
         radio::setLevelLog(command == "dmr level on");
         log::info("console") << "DMR level summary " << (command == "dmr level on" ? "on" : "off");
