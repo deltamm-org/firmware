@@ -56,3 +56,25 @@ SPDX-License-Identifier = "MIT"
 path = ["docs/hw-tests/menu.md", "docs/hw-tests/home-screen.md"]
 SPDX-FileCopyrightText = "2026 Henri Lavikainen"
 SPDX-License-Identifier = "MIT"
+
+# Word lists for predictive text, counted from FineWeb, FineWeb-2 and
+# Tatoeba text.
+[[annotations]]
+path = ["third_party/words/en.txt"]
+SPDX-FileCopyrightText = ["Hugging Face (FineWeb)", "Tatoeba contributors", "2026 Tommi Tauriainen"]
+SPDX-License-Identifier = "ODC-By-1.0"
+
+[[annotations]]
+path = ["third_party/words/fi.txt"]
+SPDX-FileCopyrightText = ["Hugging Face (FineWeb-2)", "Tatoeba contributors", "2026 Tommi Tauriainen"]
+SPDX-License-Identifier = "ODC-By-1.0"
+
+[[annotations]]
+path = ["tools/dictgen/radio/*.txt"]
+SPDX-FileCopyrightText = "2026 Tommi Tauriainen"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = ["third_party/words/README.md"]
+SPDX-FileCopyrightText = "2026 Tommi Tauriainen"
+SPDX-License-Identifier = "MIT"
