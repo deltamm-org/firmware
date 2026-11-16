@@ -2,8 +2,9 @@
 
 Text is written on the keypad the way it was on classic mobile phones:
 one press per letter while a dictionary predicts the word, or repeated
-presses stepping through a key's letters. English and Finnish are built
-in. Menu > Tools > Text input opens a test screen until a feature needs
+presses stepping through a key's letters. English and Finnish can be
+written; a build has the English dictionary unless others are chosen.
+Menu > Tools > Text input opens a test screen until a feature needs
 text; the console command `text` opens it too.
 
 ## Keys
@@ -64,6 +65,25 @@ of RAM.
 
 ## Dictionaries
 
+`DMM_DICTIONARIES` chooses at configure time which languages get a
+dictionary: `en` (the default), `fi`, both (`en,fi`) or none (an empty
+value). A language without one keeps its letters and is written with
+multi-tap only; the options show its prediction as "N/A". Only the
+flash used changes with the choice:
+
+```sh
+cmake --preset fw-d878uv2-release ... -DDMM_DICTIONARIES=fi
+```
+
+| Dictionaries | Flash used, release build without the 2 KB baseband boot program |
+| --- | --- |
+| none | 237 KB |
+| English | 290 KB |
+| Finnish | 317 KB |
+| both | 370 KB |
+
+CI builds and tests every choice.
+
 The dictionaries are built at configure time from the word lists in
 `third_party/words`: words with their counts, from web text and Tatoeba
 sentences, with terms radio amateurs use added. They are under
@@ -84,8 +104,7 @@ cmake --preset fw-d878uv2-release ... \
 `DMM_DICTIONARY_WORDS_EN` and `DMM_DICTIONARY_WORDS_FI` set how many of
 the most frequent words are kept (20000 and 30000), and
 `DMM_DICTIONARY_OPTIONS_EN` and `DMM_DICTIONARY_OPTIONS_FI` pass further
-options to `tools/dictgen/dictgen.py`. With an empty word list the
-language is written without prediction.
+options to `tools/dictgen/dictgen.py`.
 
 Measured on news articles (Wikinews) and two public sentence collections
 (UD English-EWT and part of UD Finnish-TDT), none of them a source of the

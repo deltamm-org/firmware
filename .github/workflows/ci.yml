@@ -11,8 +11,13 @@ permissions:
 
 jobs:
   host:
-    name: Host build and tests
+    name: Host build and tests (dictionaries ${{ matrix.dictionaries || 'none' }})
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        # Every choice of predictive-text dictionaries (DMM_DICTIONARIES).
+        dictionaries: ['', 'en', 'fi', 'en,fi']
     steps:
       - uses: actions/checkout@v5
       - name: Install Ninja and GL headers
@@ -23,7 +28,9 @@ jobs:
           modules: 'qtserialport'
           cache: true
       - name: Configure
-        run: cmake --preset host -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR" -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
+        run: >-
+          cmake --preset host -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR" -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
+          -DDMM_DICTIONARIES="${{ matrix.dictionaries }}"
       - name: Build
         run: cmake --build --preset host
       - name: Test
@@ -32,11 +39,13 @@ jobs:
         run: ctest --preset host --output-on-failure
 
   firmware:
-    name: Firmware build (D878UVII)
+    name: Firmware build (${{ matrix.preset }}, dictionaries ${{ matrix.dictionaries || 'none' }})
     runs-on: ubuntu-24.04
     strategy:
+      fail-fast: false
       matrix:
         preset: [fw-d878uv2-release, fw-d878uv2-debug]
+        dictionaries: ['', 'en', 'fi', 'en,fi']
     steps:
       - uses: actions/checkout@v5
       - name: Install Ninja
@@ -54,7 +63,9 @@ jobs:
           curl -sSL https://developer.arm.com/-/media/Files/downloads/gnu/14.2.rel1/binrel/arm-gnu-toolchain-14.2.rel1-x86_64-arm-none-eabi.tar.xz \
             | tar -xJ --strip-components=1 -C ~/arm-gnu-toolchain
       - name: Configure
-        run: ARM_GNU_TOOLCHAIN=~/arm-gnu-toolchain cmake --preset ${{ matrix.preset }} -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
+        run: >-
+          ARM_GNU_TOOLCHAIN=~/arm-gnu-toolchain cmake --preset ${{ matrix.preset }} -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
+          -DDMM_DICTIONARIES="${{ matrix.dictionaries }}"
       - name: Build
         run: cmake --build --preset ${{ matrix.preset }}
 

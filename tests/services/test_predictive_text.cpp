@@ -6,6 +6,7 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -352,6 +353,53 @@ TEST_CASE("editor: a long unknown word gets a stand-in for every key")
     t.type("46639999999999999999999999999999");
     CHECK(t.editor.unknownWord());
     CHECK(t.text().size() == 32);
+}
+
+// The built-in languages have the dictionaries the build chose
+// (DMM_DICTIONARIES); one without writes with multi-tap only.
+void checkBuiltIn(const TextLanguage &language, bool chosen, std::string_view digits, std::string_view word,
+    std::string_view multiTap)
+{
+    CAPTURE(language.code);
+    CHECK((language.dictionary != nullptr) == chosen);
+    Typist t(language);
+    CHECK(t.editor.canPredict() == chosen);
+    if (chosen) {
+        const Dictionary d(language.dictionary());
+        REQUIRE(d.valid());
+        Predictor p;
+        p.setDictionary(&d);
+        const auto words = lookup(p, d, digits);
+        CHECK(std::find(words.begin(), words.end(), word) != words.end());
+        CHECK(t.editor.mode() == TextEditor::Mode::Predictive);
+    } else {
+        // Two quick presses of # cannot turn prediction on.
+        CHECK(t.editor.mode() == TextEditor::Mode::MultiTap);
+        t.editor.key(Key::Hash, Type::Press, t.now += 1000);
+        t.editor.key(Key::Hash, Type::Press, t.now += 100);
+        CHECK(t.editor.mode() == TextEditor::Mode::MultiTap);
+        t.now += 1000;
+        t.type(digits);
+        CHECK(t.text() == multiTap);
+    }
+}
+
+TEST_CASE("the built-in languages have the chosen dictionaries")
+{
+    const std::span<const TextLanguage> languages = textLanguages();
+    REQUIRE(languages.size() == 2);
+#ifdef DMM_DICTIONARY_EN
+    constexpr bool English = true;
+#else
+    constexpr bool English = false;
+#endif
+#ifdef DMM_DICTIONARY_FI
+    constexpr bool Finnish = true;
+#else
+    constexpr bool Finnish = false;
+#endif
+    checkBuiltIn(languages[0], English, "4663", "good", "Gnd");
+    checkBuiltIn(languages[1], Finnish, "8256", "talo", "Tajm");
 }
 
 TEST_CASE("editor: a sentence starts with a capital")
