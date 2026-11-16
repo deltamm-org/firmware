@@ -278,5 +278,8 @@ names used here are trademarks of their owners.
 
 MIT, see `LICENSE.md`. The Spleen font in `third_party/spleen/`, the
 glyph tables made from it in `services/src/fonts/` and the 5x8 font's
-Latin-1 glyphs in `tools/fontgen/` are BSD-2-Clause. The repository
-follows the REUSE specification.
+Latin-1 glyphs in `tools/fontgen/` are BSD-2-Clause. The word lists in
+`third_party/words/`, and the dictionaries built from them into a
+firmware image, are ODC-By 1.0; share such an image with the notice in
+`third_party/words/README.md`. The repository follows the REUSE
+specification.

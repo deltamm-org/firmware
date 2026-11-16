@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Tommi Tauriainen
 
-# Predictive-text dictionaries, built from word lists with counts given at
-# configure time (tools/dictgen/dictgen.py describes the list format).
-set(DMM_WORDS_EN "" CACHE FILEPATH "English word list with counts, for predictive text")
-set(DMM_WORDS_FI "" CACHE FILEPATH "Finnish word list with counts, for predictive text")
+# Predictive-text dictionaries, built from word lists with counts: those
+# in third_party/words unless others are given (tools/dictgen/dictgen.py
+# describes the list format); an empty one leaves the language without.
+set(DMM_WORDS_EN "${PROJECT_SOURCE_DIR}/third_party/words/en.txt" CACHE FILEPATH "English word list with counts, for predictive text")
+set(DMM_WORDS_FI "${PROJECT_SOURCE_DIR}/third_party/words/fi.txt" CACHE FILEPATH "Finnish word list with counts, for predictive text")
 set(DMM_DICTIONARY_WORDS_EN 20000 CACHE STRING "Words kept in the English dictionary")
 set(DMM_DICTIONARY_WORDS_FI 30000 CACHE STRING "Words kept in the Finnish dictionary")
 set(DMM_DICTIONARY_OPTIONS_EN "" CACHE STRING "Further dictgen options for English, for example --fold safe")
