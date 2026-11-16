@@ -31,6 +31,11 @@ if(TARGET dmm_app)
     target_link_libraries(tests PRIVATE dmm_app)
 endif()
 add_test(NAME tests COMMAND tests)
+if(TARGET dmm_services)
+    # The tests check the built-in languages against the chosen dictionaries.
+    include(Dictionaries)
+    dmm_dictionary_definitions(tests)
+endif()
 
 # Small dictionaries for the predictive-text tests.
 find_package(Python3 REQUIRED COMPONENTS Interpreter)

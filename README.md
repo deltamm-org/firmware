@@ -60,10 +60,11 @@ for FM and for DMR, or the codeplug's levels. The speaker amplifier can
 stay on between sounds, so an earpiece does not pop.
 
 **Text input.** Text written on the keypad as on classic mobile phones,
-with predictive text in English and Finnish: one press per letter, the
-likeliest word first, likely longer words offered, and suggestions for
-many words the dictionary lacks. Until a feature needs text, Menu >
-Tools > Text input tries it out (`docs/predictive-text.md`).
+with predictive text in English and, when chosen at build time, Finnish:
+one press per letter, the likeliest word first, likely longer words
+offered, and suggestions for many words the dictionary lacks. Until a
+feature needs text, Menu > Tools > Text input tries it out
+(`docs/predictive-text.md`).
 
 **Battery.** Battery save cycles the receiver while the radio is idle,
 with the codeplug's setting, and the backlight goes off after its light
@@ -130,8 +131,9 @@ a failed first configure can leave the build without optimisation, and
 such firmware does not start.
 
 Predictive text uses the word lists in `third_party/words` (ODC-By
-1.0); `-DDMM_WORDS_EN=...` and `-DDMM_WORDS_FI=...` give others.
-`docs/predictive-text.md` has the details.
+1.0). `-DDMM_DICTIONARIES=en` (the default), `fi`, `en,fi` or an empty
+value chooses which languages get a dictionary; the others are written
+without prediction. `docs/predictive-text.md` has the details.
 
 The D878UVII's DMR baseband chip, the SCT3258, needs a 2 KB boot program
 made for that chip, loaded into it at every power-on. The build takes it
