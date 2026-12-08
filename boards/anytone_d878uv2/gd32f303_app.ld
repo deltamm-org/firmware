@@ -31,6 +31,9 @@ SECTIONS
     {
         *(.text .text.*)
         *(.rodata .rodata.*)
+        /* The SCT3258 boot slot: kept even when unused, as a tool may fill it. */
+        . = ALIGN(4);
+        KEEP(*(.sct3258_boot_slot))
         . = ALIGN(4);
     } > FLASH
 
