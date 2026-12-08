@@ -14,7 +14,7 @@
 # that the image has no boot program.
 
 # Known factory firmware files: SHA-256 of the whole file, offset of the boot
-# program in it.
+# program in it. tools/dmm_radio/sct3258_boot_slot.cpp holds the same table.
 set(_dmm_blob_files
     "0973126fc33fda1d734dbc064852648710de52f44c2bc7df07bc9fd4272cfef8:0xDBAD2"  # D878UVII V3.06
     "97d1d8428f3865f7db2612ee144a65a9d42db562c563363e5d69423d1e37b536:0xDBB42"  # D878UVII V3.08N

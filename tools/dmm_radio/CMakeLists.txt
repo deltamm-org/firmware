@@ -8,9 +8,10 @@ add_library(dmm_radio_lib STATIC
     update_client.h update_client.cpp
     update_files.h update_files.cpp
     deltamm_client.h deltamm_client.cpp zlib_crc.h
-    stock_layout.h stock_layout.cpp)
+    stock_layout.h stock_layout.cpp
+    sct3258_boot_slot.h sct3258_boot_slot.cpp)
 target_include_directories(dmm_radio_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(dmm_radio_lib PUBLIC Qt6::Core dmm_version dmm_lib)
+target_link_libraries(dmm_radio_lib PUBLIC Qt6::Core dmm_version dmm_lib PRIVATE dmm_drivers_baseband)
 dmm_warnings(dmm_radio_lib)
 
 if(TARGET Qt6::SerialPort)
