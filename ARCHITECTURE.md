@@ -162,10 +162,12 @@ restore is never automatic.
 ## SCT3258 boot program
 
 The SCT3258 DMR baseband chip needs a 2 KB boot program made for that
-chip, loaded into it at every power-on. The build takes it from the
-user's own factory firmware file (`-DDMM_STOCK_FIRMWARE=<file>`), cuts it
-out at a known offset, checks its hash and links it in. Features that use
-the SCT3258 are built when the option is given.
+chip, loaded into it at every power-on. The image keeps it in a marked
+slot (`docs/sct3258-boot-slot.md`). The build fills the slot from the
+user's own factory firmware file (`-DDMM_STOCK_FIRMWARE=<file>`): it cuts
+the program out at a known offset and checks its hash. Without the option
+the slot stays empty, and `dmm-radio` fills it in the finished image from
+the same file, giving the same bytes.
 
 ## AnyTone D878UVII
 
