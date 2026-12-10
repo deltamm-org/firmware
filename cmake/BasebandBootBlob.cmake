@@ -2,16 +2,19 @@
 # Copyright (c) 2026 Tommi Tauriainen
 
 # The SCT3258 DMR baseband chip needs a 2 KB boot program made for that
-# chip, loaded into it at every power-on. It is cut out of the user's own
-# factory firmware file at configure time and compiled into the build
-# folder only.
+# chip, loaded into it at every power-on. The image keeps it in a marked
+# slot (dmm/drivers/baseband/sct3258_boot_slot.h) that is either filled
+# here, cut out of the user's own factory firmware file at configure time
+# into the build folder only, or left empty for dmm-radio to fill later.
+# Both ways give the same image bytes.
 #
 # dmm_baseband_boot_blob(<target> <firmware file>) adds a library <target>
-# defining dmm::baseband::bootBlob(). Without a known firmware file the
-# span is empty and DMR features report that the build has no boot program.
+# defining the slot and dmm::baseband::bootBlob(). The span is empty unless
+# the slot holds a program with a matching CRC; DMR features then report
+# that the image has no boot program.
 
 # Known factory firmware files: SHA-256 of the whole file, offset of the boot
-# program in it.
+# program in it. tools/dmm_radio/sct3258_boot_slot.cpp holds the same table.
 set(_dmm_blob_files
     "0973126fc33fda1d734dbc064852648710de52f44c2bc7df07bc9fd4272cfef8:0xDBAD2"  # D878UVII V3.06
     "97d1d8428f3865f7db2612ee144a65a9d42db562c563363e5d69423d1e37b536:0xDBB42"  # D878UVII V3.08N
@@ -49,24 +52,27 @@ function(dmm_baseband_boot_blob target firmware)
         endif()
         message(STATUS "SCT3258 boot program taken from ${firmware}")
     else()
-        message(STATUS "No DMM_STOCK_FIRMWARE: building without the SCT3258 boot program")
+        message(STATUS "No DMM_STOCK_FIRMWARE: the SCT3258 boot slot stays empty")
     endif()
 
     string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," bytes "${hex}")
     string(REGEX REPLACE "((0x..,){16})" "\\1\n    " bytes "${bytes}")
-    set(content "// Generated at configure time from the user's own factory firmware file; never committed.\n\n#include \"dmm/baseband_boot_blob.h\"\n\nnamespace dmm::baseband {\n\nnamespace {\n")
+    set(content "// Generated at configure time; never committed.\n\n#include \"dmm/baseband_boot_blob.h\"\n#include \"dmm/drivers/baseband/sct3258_boot_slot.h\"\n\nnamespace dmm::baseband {\n\nusing drivers::baseband::Sct3258BootSlot;\n\nnamespace {\n\n")
     if(hex STREQUAL "")
-        string(APPEND content "\n} // namespace\n\nstd::span<const std::uint8_t> bootBlob()\n{\n    return {};\n}\n")
+        set(init "drivers::baseband::makeSct3258BootSlot()")
     else()
-        string(APPEND content "\nconstexpr std::uint8_t Blob[] = {\n    ${bytes}};\n\n} // namespace\n\nstd::span<const std::uint8_t> bootBlob()\n{\n    return Blob;\n}\n")
+        string(APPEND content "constexpr std::uint8_t Program[Sct3258BootSlot::Capacity] = {\n    ${bytes}};\n\n")
+        set(init "drivers::baseband::makeSct3258BootSlot(Program)")
     endif()
-    string(APPEND content "\n} // namespace dmm::baseband\n")
+    string(APPEND content "// In its own section, kept by the linker script: a tool may fill it in the\n// linked image.\n[[gnu::used, gnu::section(\".sct3258_boot_slot\")]] constinit const Sct3258BootSlot Slot = ${init};\n\n} // namespace\n\n")
+    string(APPEND content "std::span<const std::uint8_t> bootBlob()\n{\n    const Sct3258BootSlot *slot = &Slot;\n    // Hides the slot's initial contents from the optimiser, so the image\n    // reads what the slot holds after linking.\n    asm(\"\" : \"+r\"(slot));\n    return drivers::baseband::sct3258BootProgram(*slot);\n}\n\n} // namespace dmm::baseband\n")
     file(MAKE_DIRECTORY ${out_dir}/dmm)
-    file(WRITE ${out_dir}/dmm/baseband_boot_blob.h "// Generated; see cmake/BasebandBootBlob.cmake.\n\n#pragma once\n\n#include <cstdint>\n#include <span>\n\nnamespace dmm::baseband {\n\n/// The SCT3258's boot program, or empty if this build has none.\nstd::span<const std::uint8_t> bootBlob();\n\n} // namespace dmm::baseband\n")
+    file(WRITE ${out_dir}/dmm/baseband_boot_blob.h "// Generated; see cmake/BasebandBootBlob.cmake.\n\n#pragma once\n\n#include <cstdint>\n#include <span>\n\nnamespace dmm::baseband {\n\n/// The SCT3258's boot program from the image's boot slot, or empty if the\n/// slot holds none.\nstd::span<const std::uint8_t> bootBlob();\n\n} // namespace dmm::baseband\n")
     file(WRITE ${source} "${content}")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${firmware}")
 
     add_library(${target} STATIC ${source})
     target_include_directories(${target} PUBLIC ${out_dir})
+    target_link_libraries(${target} PRIVATE dmm_drivers_baseband)
     target_compile_features(${target} PUBLIC cxx_std_20)
 endfunction()

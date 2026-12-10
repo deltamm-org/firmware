@@ -7,6 +7,7 @@
 #include "backup.h"
 #include "cps_client.h"
 #include "deltamm_client.h"
+#include "sct3258_boot_slot.h"
 #include "serial_transport.h"
 #include "stock_layout.h"
 #include "update_client.h"
@@ -257,6 +258,75 @@ bool readUpdateFiles(const QString &cddPath, UpdateFiles &files)
         readFile(sibling(cddPath, QStringLiteral(".CDI")), files.cdi);
 }
 
+bool writeFile(const QString &path, const QByteArray &data)
+{
+    QFile f(path);
+    if (!f.open(QIODevice::WriteOnly) || f.write(data) != data.size()) {
+        err() << "Error: cannot write " << QDir::toNativeSeparators(path) << Qt::endl;
+        return false;
+    }
+    return true;
+}
+
+// Fills an empty boot slot in @p image from the factory .CDD @p factory.
+// An image without a slot or with a filled one stays as it is; a factory
+// file without a known boot program leaves the slot empty, with a warning.
+// False when the slot is unusable.
+bool fillEmptyBootSlot(QByteArray &image, const QByteArray &factory)
+{
+    const BootSlotScan scan = scanBootSlot(image);
+    if (scan.state == BootSlotScan::State::Invalid) {
+        err() << "Error: " << scan.problem << "." << Qt::endl;
+        return false;
+    }
+    if (scan.state != BootSlotScan::State::Empty) {
+        return true;
+    }
+    QByteArray program;
+    QString name;
+    QString problem = cutBootProgram(factory, program, &name);
+    if (problem.isEmpty()) {
+        problem = fillBootSlot(image, program);
+    }
+    if (problem.isEmpty()) {
+        out() << "Boot:     SCT3258 boot program from " << name << Qt::endl;
+    } else {
+        err() << "Warning:  " << problem << "; the boot slot stays empty, so DMR and FM audio will not work." << Qt::endl;
+    }
+    return true;
+}
+
+int commandFillBoot(const QStringList &args)
+{
+    if (args.size() != 3) {
+        err() << "Usage: dmm-radio fill-boot <image.bin> <factory .CDD> <output.bin>" << Qt::endl;
+        return 2;
+    }
+    QByteArray image;
+    QByteArray factory;
+    if (!readFile(args.at(0), image) || !readFile(args.at(1), factory)) {
+        return 2;
+    }
+    QByteArray program;
+    QString name;
+    QString problem = cutBootProgram(factory, program, &name);
+    if (problem.isEmpty()) {
+        problem = fillBootSlot(image, program);
+    }
+    if (!problem.isEmpty()) {
+        err() << "Refused: " << problem << "." << Qt::endl;
+        return 2;
+    }
+    if (!writeFile(args.at(2), image)) {
+        return 2;
+    }
+    out() << "Boot:     SCT3258 boot program from " << name << Qt::endl;
+    out() << "Image:    " << image.size() << " bytes, SHA-256 "
+          << QCryptographicHash::hash(image, QCryptographicHash::Sha256).toHex() << Qt::endl;
+    out() << "Written:  " << QDir::toNativeSeparators(args.at(2)) << Qt::endl;
+    return 0;
+}
+
 int commandPrepare(const QStringList &args, const QString &radioId, const QString &root, const QString &name)
 {
     if (args.size() != 3) {
@@ -286,6 +356,9 @@ int commandPrepare(const QStringList &args, const QString &radioId, const QStrin
         err() << "Error: " << problem << "." << Qt::endl;
         return 2;
     }
+    if (!fillEmptyBootSlot(image, stock.image)) {
+        return 2;
+    }
 
     const UpdateFiles files = makeUpdateFiles(stock, image);
     QDir().mkpath(outDir);
@@ -293,9 +366,7 @@ int commandPrepare(const QStringList &args, const QString &radioId, const QStrin
         name.isEmpty() ? QStringLiteral("DeltaMM_%1").arg(QString::fromLatin1(dmm::Version)) : name);
     for (const auto &[suffix, data] : {std::pair{QStringLiteral(".CDD"), &files.image}, std::pair{QStringLiteral(".spi"), &files.spi},
              std::pair{QStringLiteral(".CDI"), &files.cdi}}) {
-        QFile f(base + suffix);
-        if (!f.open(QIODevice::WriteOnly) || f.write(*data) != data->size()) {
-            err() << "Error: cannot write " << QDir::toNativeSeparators(base + suffix) << Qt::endl;
+        if (!writeFile(base + suffix, *data)) {
             return 2;
         }
     }
@@ -617,6 +688,14 @@ int commandFlash(const QStringList &args, const QString &portRequest, const QStr
         err() << "Error: " << problem << "." << Qt::endl;
         return 2;
     }
+    const BootSlotScan slot = scanBootSlot(files.image);
+    if (slot.state == BootSlotScan::State::Empty) {
+        err() << "Warning:  the image's SCT3258 boot slot is empty, so DMR and FM audio will not work. "
+                 "'dmm-radio prepare' or 'dmm-radio fill-boot' fills it."
+              << Qt::endl;
+    } else if (slot.state == BootSlotScan::State::Invalid) {
+        err() << "Warning:  " << slot.problem << ", so DMR and FM audio will not work." << Qt::endl;
+    }
 
     const bool wait = waitSeconds > 0 && portRequest.isEmpty();
     if (!wait && portRequest.isEmpty() && SerialTransport::findRadios().isEmpty() && !SerialTransport::findDeltaMmPorts().isEmpty()) {
@@ -675,6 +754,8 @@ int main(int argc, char *argv[])
         "  list                  list saved backups\n"
         "  prepare <image.bin> <factory .CDD> <folder>\n"
         "                        make update files; needs a verified backup\n"
+        "  fill-boot <image.bin> <factory .CDD> <output.bin>\n"
+        "                        fill the image's SCT3258 boot slot\n"
         "On a radio in update mode (red LED blinking):\n"
         "  flash <.CDD file> [--wait <s>]\n"
         "                        send a firmware set (.CDD, .spi, .CDI); --wait\n"
@@ -697,7 +778,7 @@ int main(int argc, char *argv[])
     const QCommandLineOption waitOption(QStringLiteral("wait"),
         QStringLiteral("flash: wait up to this many seconds for the radio to be switched on in update mode."), QStringLiteral("seconds"));
     parser.addOptions({portOption, quickOption, dirOption, radioOption, physicalOption, nameOption, waitOption});
-    parser.addPositionalArgument(QStringLiteral("command"), QStringLiteral("ports, backup, verify, list, prepare, flash, info, dump, check-backup or config"));
+    parser.addPositionalArgument(QStringLiteral("command"), QStringLiteral("ports, backup, verify, list, prepare, fill-boot, flash, info, dump, check-backup or config"));
     parser.process(app);
 
     const QStringList args = parser.positionalArguments();
@@ -720,6 +801,9 @@ int main(int argc, char *argv[])
     }
     if (command == QStringLiteral("prepare")) {
         return commandPrepare(args.mid(1), parser.value(radioOption), root, parser.value(nameOption));
+    }
+    if (command == QStringLiteral("fill-boot")) {
+        return commandFillBoot(args.mid(1));
     }
     if (command == QStringLiteral("flash")) {
         return commandFlash(args.mid(1), parser.value(portOption), parser.value(radioOption), root, parser.value(waitOption).toInt());

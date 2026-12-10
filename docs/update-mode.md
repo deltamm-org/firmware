@@ -34,6 +34,9 @@ Before sending anything, the tool checks that:
   the image, and ends below the radio data;
 - the radio answers in update mode and reports the model `D878UV2`.
 
+It warns, without refusing, when the image's SCT3258 boot slot is empty
+(`docs/sct3258-boot-slot.md`): DMR and FM audio then do not work.
+
 With `--wait <seconds>`, the tool waits that long for a radio in update
 mode, so it can be started before or after the radio is switched on in
 it. A radio running its factory firmware has the same USB IDs as one in

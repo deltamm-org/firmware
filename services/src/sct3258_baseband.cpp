@@ -164,7 +164,7 @@ bool Sct3258Baseband::start()
     m_digitalSet = false;
     m_info = {};
     if (m_blob.empty()) {
-        return fail("this build has no boot program (configure with DMM_STOCK_FIRMWARE)");
+        return fail("this image has no boot program (fill its slot with dmm-radio)");
     }
     m_board.powerUpAndReset();
     std::uint8_t ack = 0xFF;

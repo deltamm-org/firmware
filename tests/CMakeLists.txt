@@ -15,6 +15,7 @@ add_executable(tests
     lib/test_tone_synth.cpp
     drivers/test_rda1846.cpp
     drivers/test_sct3258.cpp
+    drivers/test_sct3258_boot_slot.cpp
     drivers/test_spi_nand.cpp
     drivers/test_st7735.cpp
     drivers/test_usb.cpp)
