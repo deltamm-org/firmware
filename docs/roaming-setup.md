@@ -177,14 +177,13 @@ settings:
 - **Listening** (auto roaming on): while the repeater in use is not
   clearly good, the radio briefly listens to the other pairs, without
   transmitting: during the
-  repeater's own beacons or hang time while it is heard, and in bursts
-  while it is quiet, at least every 5 minutes, and every 2 minutes once
-  it is lost. It never leaves during a call or within 10 s of one.
+  repeater's own beacons or hang time while it is heard, and for a
+  minute at a time: as soon as the repeater gets worse, then every 10
+  minutes while it is good, and at least every 6 minutes while it is weak
+  or not heard. It never leaves during a call or within 10 s of one.
 - **Auto roaming** moves to a repeater heard clearly stronger (6 dB)
-  when the one in use is weak; from a quiet one only to a repeater heard
-  with a good signal; after an unanswered wake-up, to the strongest
-  heard; after the one in use faded out, to the strongest heard if it is
-  stronger than that one was. Never during a call.
+  while the one in use is good or weak, and to the strongest one heard
+  when the one in use was not heard for 2 minutes, or not yet. Never during a call.
 - **Menu > Roaming > Automatic** turns auto roaming on or off. **Roam
   zone** picks another of the codeplug's roaming zones; the pair in use
   stays in use when the new roaming zone has it. Both are written to the
