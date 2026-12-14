@@ -169,6 +169,27 @@ TEST_CASE("a saved backup reloads, and tampering is detected")
     CHECK(loaded.problems.join(';').contains("calibration does not match its recorded hash"));
 }
 
+TEST_CASE("a backup whose two reads differed stays unverified when reloaded")
+{
+    FakeRadio radio;
+    setUpRadio(radio);
+    Backup backup;
+    QString error;
+    REQUIRE(runBackup(radio, false, backup, &error));
+    backup.problems.append(QStringLiteral("calibration read differently twice"));
+    REQUIRE_FALSE(backup.verified());
+
+    QTemporaryDir root;
+    const QString folder = saveBackup(backup, root.path(), &error);
+    REQUIRE_FALSE(folder.isEmpty());
+
+    Backup loaded;
+    REQUIRE(loadBackup(folder, loaded, &error));
+    CHECK_FALSE(loaded.verified());
+    CHECK(loaded.problems.join(';').contains("calibration read differently twice"));
+    CHECK(findVerifiedBackup(root.path(), {}, &error).isEmpty());
+}
+
 TEST_CASE("flashing needs a verified full backup of the radio")
 {
     FakeRadio radio;
