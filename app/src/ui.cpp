@@ -942,27 +942,31 @@ void uiMain(void *)
         }
         // The signal: a quiet roaming repeater's last level while it is
         // current, else the level heard in the last moments.
-        const os::Ticks now = os::nowMs();
         if (homeLayout.showsSignal()) {
-            if (s.roaming && !receiving && roam.site >= 0) {
+            const bool quietRepeater = s.roaming && !receiving && roam.site >= 0;
+            if (quietRepeater) {
                 radio::roamingView(roamView);
+            }
+            const radio::SignalLevel level = radio::signalLevel();
+            // Read after the radio's state, so no time it stored is newer.
+            const os::Ticks at = os::nowMs();
+            if (quietRepeater) {
                 for (std::size_t i = 0; i < roamView.count; ++i) {
                     const auto &e = roamView.entries[i];
-                    if (e.position == roam.site && e.current(now)) {
+                    if (e.position == roam.site && e.current(at)) {
                         r.signalKnown = true;
                         r.signalDbm = e.levelDbm();
                     }
                 }
             }
-            const radio::SignalLevel level = radio::signalLevel();
-            if (!r.signalKnown && level.known && now - level.atMs < SignalHoldMs) {
+            if (!r.signalKnown && level.known && at - level.atMs < SignalHoldMs) {
                 r.signalKnown = true;
                 r.signalDbm = level.dbm;
             }
         }
         if (lastCallAt != 0) {
             r.lastCallAt = lastCallAt;
-            r.lastCallAge = services::ageOf((now - lastCallAt) / 1000);
+            r.lastCallAge = services::ageOf((os::nowMs() - lastCallAt) / 1000);
             s.lastCaller = lastCaller;
             if (lastCaller[0] == '\0') {
                 lastCallerText.clear();
