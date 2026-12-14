@@ -330,6 +330,7 @@ bool openDeltaMm(const QString &requested, SerialTransport &transport, QString &
         }
         // The log port's console: end the line the probe left behind.
         transport.write(QByteArray("\n"));
+        transport.close();
     }
     err() << (ports.isEmpty() ? "No radio running DeltaMM found." : "No DeltaMM data port answered.")
           << " Name the port with --port." << Qt::endl;
