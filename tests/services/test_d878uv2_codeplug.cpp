@@ -503,7 +503,7 @@ TEST_CASE("a roaming zone's repeaters, in the zone's order")
     CHECK(sites[0].colourCode == 3);
     CHECK(sites[1].receiveHz == 438'200'000);
     CHECK(sites[1].transmitHz == 430'600'000);
-    CHECK(sites[1].colourCode == RoamingSite::ChannelColourCode);
+    CHECK_FALSE(sites[1].colourCode.has_value());
     std::array<char, D878Uv2Codeplug::SiteNameBytes + 1> name{};
     REQUIRE(cp.roamingSiteName(1, 0, name));
     CHECK(std::string(name.data()) == "SITE B");

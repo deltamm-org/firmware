@@ -166,8 +166,9 @@ private:
     char m_value[MaxItems][ValueBytes] = {};
     std::size_t m_count = 0;
     std::size_t m_cursor = 0;
-    // The marked item's place, or MaxItems for none.
-    std::size_t m_marked = MaxItems;
+    // The marked item's place plus one, or 0 for none (a zero start keeps
+    // the picker out of the image's initialised data).
+    std::size_t m_marked = 0;
 };
 
 } // namespace dmm::app::ui

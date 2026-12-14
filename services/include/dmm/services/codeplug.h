@@ -125,12 +125,9 @@ struct RadioPreferences
 /// One repeater of a roaming zone.
 struct RoamingSite
 {
-    /// The colour code is the channel's own.
-    static constexpr std::uint8_t ChannelColourCode = 0xFF;
-
-    std::uint32_t receiveHz = 0;  // the repeater's output
-    std::uint32_t transmitHz = 0; // its input
-    std::uint8_t colourCode = ChannelColourCode;
+    std::uint32_t receiveHz = 0;            // the repeater's output
+    std::uint32_t transmitHz = 0;           // its input
+    std::optional<std::uint8_t> colourCode; // none: the channel's own
 };
 
 /// What the radio reads from its codeplug, whatever its format. The

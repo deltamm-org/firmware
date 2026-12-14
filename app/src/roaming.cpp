@@ -101,7 +101,7 @@ int findSite(F &&match)
 
 std::uint8_t colourCodeOf(const services::RoamingSite &s)
 {
-    return s.colourCode != services::RoamingSite::ChannelColourCode ? s.colourCode : channelColourCode;
+    return s.colourCode.value_or(channelColourCode);
 }
 
 // The floor repeater @p i's level is judged against: the radio model's
