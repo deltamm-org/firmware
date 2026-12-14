@@ -22,19 +22,42 @@ using dmm::services::roaming::searchOrder;
 constexpr int Floor = -101;
 namespace roaming = dmm::services::roaming;
 
-TEST_CASE("the heard list keeps a smoothed level per repeater")
+TEST_CASE("the level is the mean of the last two readings, none older than ValidMs")
 {
     HeardList h;
     h.heard(3, -80, Floor, 1000);
     REQUIRE(h.find(3) != nullptr);
-    CHECK(h.find(3)->levelDbm == -80);
-    h.heard(3, -90, Floor, 2000); // fresh: averaged
-    CHECK(h.find(3)->levelDbm == -85);
-    h.heard(3, -100, Floor, 2000 + HeardList::ValidMs); // stale: replaced
-    CHECK(h.find(3)->levelDbm == -100);
+    CHECK(h.find(3)->levelDbm() == -80);
+    h.heard(3, -90, Floor, 6000);
+    CHECK(h.find(3)->levelDbm() == -85);
+    h.heard(3, -92, Floor, 11'000); // the first gives way
+    CHECK(h.find(3)->levelDbm() == -91);
+    CHECK(h.find(3)->readings == 2);
+    // Beacons two minutes apart: the last one still counts.
+    h.heard(3, -70, Floor, 131'000);
+    CHECK(h.find(3)->readings == 2);
+    CHECK(h.find(3)->levelDbm() == -81);
+    h.heard(3, -100, Floor, 131'000 + HeardList::ValidMs); // stale: replaced
+    CHECK(h.find(3)->levelDbm() == -100);
+    CHECK(h.find(3)->readings == 1);
     CHECK(h.find(4) == nullptr);
     h.heard(4, -300, Floor, 0); // beyond the range is held at its end
-    CHECK(h.find(4)->levelDbm == -128);
+    CHECK(h.find(4)->levelDbm() == -128);
+}
+
+TEST_CASE("a steady level is reached from either side")
+{
+    HeardList h;
+    h.heard(1, -94, Floor, 1000);
+    std::uint32_t t = 11'000;
+    for (; t < 300'000; t += 10'000) {
+        h.heard(1, -95, Floor, t);
+    }
+    CHECK(h.find(1)->levelDbm() == -95);
+    for (; t < 600'000; t += 10'000) {
+        h.heard(1, -94, Floor, t);
+    }
+    CHECK(h.find(1)->levelDbm() == -94);
 }
 
 TEST_CASE("a full heard list never drops the repeater in use")
@@ -70,7 +93,7 @@ TEST_CASE("a repeater that never answered leaves the heard list once another is 
     h.unanswered(1, 3000);
     h.keep(2);
     REQUIRE(h.find(1) != nullptr);
-    CHECK(h.find(1)->levelDbm == -70);
+    CHECK(h.find(1)->levelDbm() == -70);
 }
 
 TEST_CASE("a full heard list drops the repeater measured longest ago")
@@ -138,107 +161,379 @@ TEST_CASE("a search stops at the first good repeater, else takes the strongest, 
     CHECK(none.chosen() == -1);
 }
 
-TEST_CASE("the repeater in use: good, weak, quiet or lost")
+TEST_CASE("the repeater in use: strong, good, weak or not heard")
 {
-    const Levels l;
     HeardList h;
-    CHECK(roaming::health(h, -1, l, 0) == Health::Quiet); // none in use
-    CHECK(roaming::health(h, 2, l, 0) == Health::Quiet);  // not heard yet
+    CHECK(roaming::health(h, -1, 0) == Health::NotHeard); // none in use
+    CHECK(roaming::health(h, 2, 0) == Health::NotHeard);  // not heard yet
     h.heard(2, -80, Floor, 1000);
-    CHECK(roaming::health(h, 2, l, 1000) == Health::Good);
     h.heard(3, -100, Floor, 1000);
-    CHECK(roaming::health(h, 3, l, 1000) == Health::Weak);
-    // Silent after being heard well: quiet, not lost; it may just be idle.
-    CHECK(roaming::health(h, 2, l, 1000 + HeardList::ValidMs - 1) == Health::Good);
-    CHECK(roaming::health(h, 2, l, 1000 + HeardList::ValidMs) == Health::Quiet);
-    CHECK(roaming::health(h, 2, l, 1000 + 100 * HeardList::ValidMs) == Health::Quiet);
-    // Silent after fading below the weak level: lost.
-    CHECK(roaming::health(h, 3, l, 1000 + HeardList::ValidMs - 1) == Health::Weak);
-    CHECK(roaming::health(h, 3, l, 1000 + HeardList::ValidMs) == Health::Lost);
-    h.heard(3, -80, Floor, 300'000); // heard well again
-    CHECK(roaming::health(h, 3, l, 300'000) == Health::Good);
+    h.heard(4, -70, Floor, 1000);
+    CHECK(roaming::health(h, 2, 1000) == Health::Good);
+    CHECK(roaming::health(h, 3, 1000) == Health::Weak);
+    CHECK(roaming::health(h, 4, 1000) == Health::Strong);
+    // Silent: the state stays, then not heard, however it was last heard.
+    const std::uint32_t t = 1000 + HeardList::NotHeardMs;
+    CHECK(roaming::health(h, 2, t - 1) == Health::Good);
+    CHECK(roaming::health(h, 3, t - 1) == Health::Weak);
+    CHECK(roaming::health(h, 4, t - 1) == Health::Strong);
+    for (const int site : {2, 3, 4}) {
+        CHECK(roaming::health(h, site, t) == Health::NotHeard);
+    }
+    h.heard(3, -80, Floor, t + HeardList::ValidMs); // heard again, its old level gone
+    CHECK(roaming::health(h, 3, t + HeardList::ValidMs) == Health::Good);
 }
 
-TEST_CASE("an unanswered wake-up makes the repeater in use lost, until it is heard again")
+TEST_CASE("strong and weak each end only backDb past their level")
 {
     const Levels l;
     HeardList h;
-    h.heard(2, -80, Floor, 1000);
+    std::uint32_t t = 1000;
+    // Three readings at @p db: the level is @p db.
+    auto steady = [&](int db) {
+        for (int k = 0; k < 3; ++k) {
+            t += 5000;
+            h.heard(1, Floor + db, Floor, t, l);
+        }
+        return roaming::health(h, 1, t);
+    };
+    CHECK(steady(l.strongDb) == Health::Strong);
+    CHECK(steady(l.strongDb - l.backDb) == Health::Strong);
+    CHECK(steady(l.strongDb - l.backDb - 1) == Health::Good);
+    CHECK(steady(l.strongDb - 1) == Health::Good);
+    CHECK(steady(l.strongDb) == Health::Strong);
+    CHECK(steady(l.weakDb) == Health::Good);
+    CHECK(steady(l.weakDb - 1) == Health::Weak);
+    CHECK(steady(l.weakDb + l.backDb - 1) == Health::Weak);
+    CHECK(steady(l.weakDb + l.backDb) == Health::Good);
+    // An old level is judged afresh.
+    CHECK(steady(l.weakDb - 1) == Health::Weak);
+    t += HeardList::ValidMs;
+    h.heard(1, Floor + l.weakDb, Floor, t, l);
+    CHECK(roaming::health(h, 1, t) == Health::Good);
+}
+
+TEST_CASE("an unanswered wake-up: weak while heard lately, until it is heard again")
+{
+    HeardList h;
+    h.heard(2, -70, Floor, 1000);
     h.unanswered(2, 2000);
-    CHECK(roaming::health(h, 2, l, 2000) == Health::Weak); // heard lately: weak
-    CHECK(roaming::health(h, 2, l, 1000 + HeardList::ValidMs) == Health::Lost);
+    CHECK(roaming::health(h, 2, 2000) == Health::Weak);
+    CHECK(roaming::health(h, 2, 1000 + HeardList::NotHeardMs - 1) == Health::Weak);
+    CHECK(roaming::health(h, 2, 1000 + HeardList::NotHeardMs) == Health::NotHeard);
     h.heard(2, -80, Floor, 200'000);
-    CHECK(roaming::health(h, 2, l, 200'000) == Health::Good);
-    // Never heard, then unanswered: lost.
+    CHECK(roaming::health(h, 2, 200'000) == Health::Good);
+    // Never heard, then unanswered.
     h.unanswered(5, 3000);
-    CHECK(roaming::health(h, 5, l, 3000) == Health::Lost);
+    CHECK(roaming::health(h, 5, 3000) == Health::NotHeard);
     CHECK(h.find(5)->samples == 0);
 }
 
-TEST_CASE("a repeater heard again without a new level stays current")
+TEST_CASE("a repeater still on the air stays current")
 {
-    const Levels l;
     HeardList h;
     h.heard(2, -80, Floor, 1000);
-    // Its bursts keep coming through a long run of calls.
-    h.stillHeard(2, 1000 + HeardList::ValidMs - 1);
-    CHECK(roaming::health(h, 2, l, 1000 + HeardList::ValidMs + 5000) == Health::Good);
-    CHECK(h.find(2)->levelDbm == -80);
+    // A lone burst keeps it current; as a reading it is too short.
+    h.stillHeard(2, -70, Floor, 1500);
+    h.flush(1500 + HeardList::ReadingGapMs);
     CHECK(h.find(2)->samples == 1);
-    // An old level is not revived.
-    h.stillHeard(2, 1000 + 3 * HeardList::ValidMs);
-    CHECK(roaming::health(h, 2, l, 1000 + 3 * HeardList::ValidMs) == Health::Quiet);
-    h.stillHeard(7, 5000); // not in the list: nothing happens
-    CHECK(h.find(7) == nullptr);
+    h.stillHeard(2, -80, Floor, 1000 + HeardList::ValidMs - 1);
+    CHECK(roaming::health(h, 2, 1000 + HeardList::ValidMs + 5000) == Health::Good);
+    // That burst began a reading; one burst is too few for a current level.
+    h.flush(1000 + HeardList::ValidMs - 1 + HeardList::ReadingGapMs);
+    CHECK(h.find(2)->samples == 1);
+    CHECK(h.find(2)->levelDbm() == -80);
 }
 
-TEST_CASE("moves: never from good; from weak to a clearly better one; from quiet only to a good one")
+TEST_CASE("a reading is the mean of a transmission's bursts over 5 s, one after another")
+{
+    HeardList h;
+    h.heard(1, -80, Floor, 0);
+    const std::uint32_t t0 = 60'000;
+    h.started(1, -68, Floor, t0);
+    int k = 1;
+    std::uint32_t t = t0 + 60;
+    for (; t - t0 < HeardList::ReadingSpanMs; t += 60) {
+        h.stillHeard(1, (k++ % 2) != 0 ? -72 : -68, Floor, t);
+    }
+    CHECK(h.find(1)->samples == 1); // not yet
+    h.stillHeard(1, -72, Floor, t); // the span has passed: -70
+    CHECK(h.find(1)->samples == 2);
+    CHECK(h.find(1)->levelDbm() == -75);
+    // The transmission goes on: the next reading begins with its next burst.
+    const std::uint32_t read = t;
+    for (t += 60; h.find(1)->samples == 2 && t - read < 2 * HeardList::ReadingSpanMs; t += 60) {
+        h.stillHeard(1, -100, Floor, t);
+    }
+    CHECK(t - read > HeardList::ReadingSpanMs);
+    CHECK(t - read < HeardList::ReadingSpanMs + 200);
+    CHECK(h.find(1)->samples == 3);
+    CHECK(h.find(1)->levelDbm() == -85);
+    // What is left at its end is no reading of its own.
+    for (int n = 0; n < HeardList::ReadingBursts; ++n, t += 60) {
+        h.stillHeard(1, -100, Floor, t);
+    }
+    h.flush(t + HeardList::ReadingGapMs);
+    CHECK(h.find(1)->samples == 3);
+    CHECK(h.find(1)->levelDbm() == -85);
+    // Another transmission, cut short: 8 bursts are enough.
+    t += HeardList::RestGapMs;
+    h.started(1, -100, Floor, t);
+    for (int n = 1; n < HeardList::ReadingBursts; ++n) {
+        t += 60;
+        h.stillHeard(1, -100, Floor, t);
+    }
+    h.flush(t + HeardList::ReadingGapMs);
+    CHECK(h.find(1)->samples == 4);
+    CHECK(h.find(1)->levelDbm() == -100);
+    // Fewer are dropped while the level is current.
+    h.started(1, -100, Floor, t + 1000);
+    h.stillHeard(1, -100, Floor, t + 1060);
+    h.flush(t + 1060 + HeardList::ReadingGapMs);
+    CHECK(h.find(1)->samples == 4);
+    // Not current: taken however short.
+    h.started(1, -90, Floor, t + 2000 + HeardList::ValidMs);
+    h.flush(t + 2000 + HeardList::ValidMs + HeardList::ReadingGapMs);
+    CHECK(h.find(1)->levelDbm() == -90);
+    // Bursts of one not listed begin a reading of it.
+    h.stillHeard(5, -77, Floor, t + 3000 + HeardList::ValidMs);
+    h.flush(t + 3000 + HeardList::ValidMs + HeardList::ReadingGapMs);
+    REQUIRE(h.find(5) != nullptr);
+    CHECK(h.find(5)->levelDbm() == -77);
+}
+
+TEST_CASE("the mean of level reads does not lean on how many there were")
+{
+    roaming::LevelMean one;
+    CHECK(one.count() == 0);
+    one.add(-90);
+    CHECK(one.dbm() == -90);
+    roaming::LevelMean m;
+    for (const int dbm : {-80, -100, -90}) {
+        m.add(dbm);
+    }
+    CHECK(m.count() == 3);
+    CHECK(m.mean16Dbm() == -90 * 16); // in dBm: a mean of the power would be -84
+    // Rounded to the nearest, not towards 0 or the stronger side.
+    roaming::LevelMean r;
+    for (const int dbm : {-90, -91, -91}) {
+        r.add(dbm);
+    }
+    CHECK(r.mean16Dbm() == -1451); // -90.667 dBm is -1450.67
+    CHECK(r.dbm() == -91);
+    // A repeater read by a check and one in use come out alike.
+    HeardList h;
+    h.heard(2, m, Floor, 1000);
+    h.started(1, -80, Floor, 1000);
+    for (const int dbm : {-100, -90, -90}) { // the last does not count
+        h.stillHeard(1, dbm, Floor, 1060);
+    }
+    h.flush(1060 + HeardList::ReadingGapMs);
+    CHECK(h.find(1)->levelDbm() == h.find(2)->levelDbm());
+    CHECK(h.find(1)->reads == 3);
+    CHECK(h.find(2)->reads == 3);
+    h.heard(3, roaming::LevelMean{}, Floor, 1000); // nothing read: not listed
+    CHECK(h.find(3) == nullptr);
+}
+
+TEST_CASE("the last burst of a transmission does not count, a lone one does")
+{
+    HeardList h;
+    h.started(1, -70, Floor, 1000);
+    for (std::uint32_t t = 1060; t < 1600; t += 60) {
+        h.stillHeard(1, -70, Floor, t);
+    }
+    h.stillHeard(1, -106, Floor, 1600); // read after the carrier went
+    h.flush(1600 + HeardList::ReadingGapMs);
+    CHECK(h.find(1)->levelDbm() == -70);
+    h.started(2, -85, Floor, 5000);
+    h.flush(5000 + HeardList::ReadingGapMs);
+    CHECK(h.find(2)->levelDbm() == -85);
+}
+
+TEST_CASE("a beacon longer than a reading gives one, also with checks in it")
+{
+    for (const bool checks : {false, true}) {
+        CAPTURE(checks);
+        HeardList h;
+        for (std::uint32_t beacon = 0; beacon < 3; ++beacon) {
+            const std::uint32_t t0 = 60'000 * (beacon + 1);
+            h.started(1, -66, Floor, t0);
+            for (std::uint32_t k = 60; k < 6700; k += 60) {
+                if (checks && k % 1500 >= 900) { // away for half a second
+                    if (k % 1500 < 960) {
+                        h.pause();
+                    }
+                    if (k % 1500 >= 1440) {
+                        h.flush(t0 + k);
+                        h.started(1, -66, Floor, t0 + k);
+                    }
+                    continue;
+                }
+                h.stillHeard(1, k > 6500 ? -106 : -66, Floor, t0 + k);
+            }
+            h.flush(t0 + 6700 + HeardList::ReadingGapMs);
+            h.flush(t0 + 12'000);
+            CHECK(h.find(1)->samples == beacon + 1);
+        }
+        CHECK(h.find(1)->levelDbm() == -66);
+    }
+}
+
+TEST_CASE("a check during a transmission only pauses its reading")
+{
+    HeardList h;
+    h.heard(1, -80, Floor, 0);
+    const std::uint32_t t0 = 60'000;
+    // A beacon: bursts for a second, then a check of another repeater.
+    h.started(1, -90, Floor, t0);
+    std::uint32_t t = t0 + 60;
+    for (; t < t0 + 1000; t += 60) {
+        h.stillHeard(1, -90, Floor, t);
+    }
+    h.pause();
+    h.flush(t + 2 * HeardList::ReadingGapMs); // away: not ended
+    CHECK(h.find(1)->samples == 1);
+    // Back on it while it goes on: the same reading.
+    t += 3 * HeardList::ReadingGapMs;
+    h.started(1, -70, Floor, t);
+    for (t += 60; t < t0 + 3000; t += 60) {
+        h.stillHeard(1, -70, Floor, t);
+    }
+    h.flush(t + HeardList::ReadingGapMs); // paused once: it ends with its span
+    CHECK(h.find(1)->samples == 1);
+    h.flush(t0 + HeardList::ReadingSpanMs);
+    CHECK(h.find(1)->samples == 2);
+    CHECK(h.find(1)->levelDbm() == -80); // the mean of the two, not -70
+    // Paused and not heard again: taken once its span has passed.
+    const std::uint32_t t1 = t0 + 60'000;
+    h.started(1, -100, Floor, t1);
+    for (t = t1 + 60; t < t1 + 1000; t += 60) {
+        h.stillHeard(1, -100, Floor, t);
+    }
+    h.pause();
+    h.flush(t1 + HeardList::ReadingSpanMs - 1);
+    CHECK(h.find(1)->samples == 2);
+    h.flush(t1 + HeardList::ReadingSpanMs);
+    CHECK(h.find(1)->samples == 3);
+    // Back after its span: a new reading, the old one taken.
+    const std::uint32_t t2 = t1 + 60'000;
+    h.started(1, -100, Floor, t2);
+    for (t = t2 + 60; t < t2 + 1000; t += 60) {
+        h.stillHeard(1, -100, Floor, t);
+    }
+    h.pause();
+    h.started(1, -60, Floor, t2 + HeardList::ReadingSpanMs);
+    CHECK(h.find(1)->samples == 4);
+}
+
+TEST_CASE("a beacon with a check every half second stays one reading")
+{
+    HeardList h;
+    h.heard(1, -60, Floor, 0);
+    const std::uint32_t t0 = 60'000;
+    h.started(1, -90, Floor, t0);
+    std::uint32_t t = t0;
+    // Back each time: a burst, then its slot timing found again, then a
+    // few more bursts, then the next check.
+    for (int piece = 0; piece < 8; ++piece) {
+        h.stillHeard(1, -90, Floor, t + 20);
+        h.started(1, -90, Floor, t + 120);
+        for (std::uint32_t b = t + 150; b < t + 350; b += 30) {
+            h.stillHeard(1, -90, Floor, b);
+        }
+        h.pause();
+        h.flush(t + 500);
+        t += 530;
+    }
+    // Its slot timing found first restarted it, 120 ms in.
+    h.flush(t0 + 120 + HeardList::ReadingSpanMs - 1);
+    CHECK(h.find(1)->samples == 1);
+    h.flush(t0 + 120 + HeardList::ReadingSpanMs);
+    CHECK(h.find(1)->samples == 2);
+    CHECK(h.find(1)->levelDbm() == -75); // the mean of -60 and one -90
+}
+
+TEST_CASE("a long call fading out turns weak within seconds")
+{
+    HeardList h;
+    h.heard(1, -63, Floor, 1000); // the call starts strong
+    // A burst every 60 ms while it has faded to -99 dBm.
+    std::uint32_t t = 1060;
+    for (; roaming::health(h, 1, t) != Health::Weak && t < 600'000; t += 60) {
+        h.stillHeard(1, -99, Floor, t);
+        h.flush(t);
+    }
+    CHECK(t > 10'000);
+    CHECK(t < 20'000);
+    // Below the weak level for as long as a level stays current: poor.
+    const std::uint32_t weak = t;
+    for (; t <= weak + HeardList::ValidMs; t += 60) {
+        h.stillHeard(1, -99, Floor, t);
+        h.flush(t);
+    }
+    CHECK(roaming::health(h, 1, t) == Health::Weak);
+}
+
+TEST_CASE("two repeaters falling silent together: no moving back and forth")
+{
+    const Levels l;
+    for (const int other : {-110, -75, -60}) {
+        HeardList h;
+        h.heard(0, -70, Floor, 1000, l);
+        h.heard(1, other, Floor, 1500, l);
+        int site = 0;
+        int moves = 0;
+        for (std::uint32_t t = 2000; t < 400'000; t += 100) {
+            const int to = moveTo(h, site, roaming::health(h, site, t), l, t);
+            if (to >= 0) {
+                site = to;
+                ++moves;
+            }
+        }
+        CHECK(moves <= 1);
+    }
+}
+
+TEST_CASE("moves: none from strong; a margin from good, twice heard, and weak; any when not heard")
 {
     const Levels l;
     HeardList h;
-    h.heard(0, -98, Floor, 1000); // in use: weak
+    h.heard(0, -98, Floor, 1000); // in use
     h.heard(1, -93, Floor, 1000); // 5 dB better, measured twice
     h.heard(1, -93, Floor, 2000);
-    h.heard(2, -80, Floor, 2000); // much better, measured once
+    h.heard(2, -88, Floor, 2000); // much better, measured once
+    CHECK(moveTo(h, 0, Health::Strong, l, 2000) == -1);
     CHECK(moveTo(h, 0, Health::Good, l, 2000) == -1);
-    CHECK(moveTo(h, 0, Health::Weak, l, 2000) == -1); // 1 needs 6 dB, 2 a second level
-    h.heard(2, -80, Floor, 3000);
-    CHECK(moveTo(h, 0, Health::Weak, l, 3000) == 2);
+    CHECK(moveTo(h, 0, Health::Weak, l, 2000) == 2); // once is enough
+    h.heard(2, -88, Floor, 3000);
+    CHECK(moveTo(h, 0, Health::Good, l, 3000) == 2);
     CHECK(moveTo(h, 0, Health::Weak, l, 3000 + HeardList::ValidMs) == -1); // old levels
-    // Quiet: only to a good one, even heard once; none in use counts as quiet.
+    // Not heard: the strongest, also when it is weak, weaker than the one
+    // in use was, or none is in use.
     HeardList q;
-    q.heard(3, Floor + 8, Floor, 5);
-    CHECK(moveTo(q, 0, Health::Quiet, l, 5) == -1);
-    CHECK(moveTo(q, -1, Health::Quiet, l, 5) == -1);
-    q.heard(4, Floor + 10, Floor, 5);
-    CHECK(moveTo(q, 0, Health::Quiet, l, 5) == 4);
-    // Lost after an unanswered wake-up, or never heard: any current one.
-    HeardList g;
-    g.heard(3, Floor + 1, Floor, 5);
-    CHECK(moveTo(g, 0, Health::Lost, l, 5) == 3);
-    g.unanswered(0, 5);
-    CHECK(moveTo(g, 0, Health::Lost, l, 5) == 3);
-    // Lost after fading out: only to one stronger than it was last heard.
-    HeardList f;
-    f.heard(0, Floor + 4, Floor, 0);
-    f.heard(3, Floor + 3, Floor, 200'000);
-    CHECK(moveTo(f, 0, Health::Lost, l, 200'000) == -1);
-    f.heard(4, Floor + 5, Floor, 200'000);
-    CHECK(moveTo(f, 0, Health::Lost, l, 200'000) == 4);
+    q.heard(0, Floor + 40, Floor, 0);
+    q.heard(3, Floor + 1, Floor, 300'000);
+    REQUIRE(roaming::health(q, 0, 300'000) == Health::NotHeard);
+    CHECK(moveTo(q, 0, Health::NotHeard, l, 300'000) == 3);
+    CHECK(moveTo(q, -1, Health::NotHeard, l, 300'000) == 3);
+    q.heard(4, Floor + 2, Floor, 300'000);
+    CHECK(moveTo(q, 0, Health::NotHeard, l, 300'000) == 4);
+    CHECK(moveTo(q, 0, Health::NotHeard, l, 300'000 + HeardList::ValidMs) == -1);
 }
 
 TEST_CASE("levels count in dB above each channel's floor")
 {
     const Levels l;
     HeardList h;
-    h.heard(0, -90, -101, 1000); // 11 dB above a quiet channel's floor: good
-    h.heard(1, -90, -92, 1000);  // 2 dB above a noisy one's: weak
-    CHECK(h.find(0)->levelDb() == 11);
+    h.heard(0, -80, -101, 1000); // 21 dB above a quiet channel's floor: good
+    h.heard(1, -80, -82, 1000);  // 2 dB above a noisy one's: weak
+    CHECK(h.find(0)->levelDb() == 21);
     CHECK(h.find(1)->levelDb() == 2);
-    CHECK(roaming::health(h, 0, l, 1000) == Health::Good);
-    CHECK(roaming::health(h, 1, l, 1000) == Health::Weak);
+    CHECK(roaming::health(h, 0, 1000) == Health::Good);
+    CHECK(roaming::health(h, 1, 1000) == Health::Weak);
     // Moves compare levels above each repeater's own floor.
-    h.heard(0, -90, -101, 2000);
+    h.heard(0, -80, -101, 2000);
     CHECK(moveTo(h, 1, Health::Weak, l, 2000) == 0);
 }
 
@@ -265,6 +560,36 @@ TEST_CASE("the repeater in use's activity: busy on the air and between overs, id
     CHECK_FALSE(a.busy(30'000));
 }
 
+TEST_CASE("a call for others: listening goes on during it and right after it")
+{
+    Activity a;
+    a.heard(true, 1000); // a call's header, its target not yet known
+    CHECK(a.busy(1000));
+    CHECK_FALSE(a.idle(1000 + Activity::SettleMs));
+    a.otherCall(1100); // the radio found it is for others
+    for (std::uint32_t t = 1200; t <= 20'000; t += 60) {
+        a.heard(true, t);
+        if (t % 1000 < 60) {
+            a.otherCall(t);
+        }
+    }
+    CHECK_FALSE(a.busy(20'000));
+    CHECK(a.idle(20'000)); // checks go on during it
+    // It ends; a beacon follows: no gap between overs to wait for.
+    a.heard(false, 25'000);
+    a.heard(false, 25'000 + Activity::SettleMs);
+    CHECK(a.idle(25'000 + Activity::SettleMs));
+    // A call of interest (for this radio, or its own transmission) holds
+    // listening back as before.
+    a.callHeard(30'000);
+    CHECK(a.busy(30'000 + Activity::CallGapMs - 1));
+    CHECK_FALSE(a.idle(30'000 + Activity::CallGapMs - 1));
+    CHECK_FALSE(a.busy(30'000 + Activity::CallGapMs));
+    // A new call whose target is not known yet counts as of interest.
+    a.heard(true, 50'000);
+    CHECK(a.busy(50'000 + Activity::CallGapMs - 1));
+}
+
 TEST_CASE("a call holds listening off until the gap between overs has passed from its end")
 {
     Activity a;
@@ -283,20 +608,34 @@ TEST_CASE("a call holds listening off until the gap between overs has passed fro
     CHECK(a.idle(12'000 + Activity::CallGapMs));
 }
 
-TEST_CASE("good or weak: one check at a time during the idle transmission, and only below the good level")
+TEST_CASE("good or weak: one check at a time during the idle transmission; none while strong")
 {
-    const Levels l;
     HeardList h;
-    h.heard(0, Floor + 12, Floor, 1000); // clearly good: no listening
+    h.heard(0, Floor + 30, Floor, 1000); // strong: no listening
     Listening v;
-    CHECK_FALSE(v.due(h, 0, l, true, 1000));
-    h.heard(1, Floor + 8, Floor, 1000); // good, below the good level
-    CHECK_FALSE(v.due(h, 1, l, false, 1000));
-    CHECK(v.due(h, 1, l, true, 1000));
-    v.done(1000);
-    CHECK_FALSE(v.due(h, 1, l, true, 1000 + Listening::HopMs - 1));
-    h.heard(2, Floor + 3, Floor, 1000); // weak
-    CHECK(v.due(h, 2, l, true, 1000 + Listening::HopMs));
+    CHECK_FALSE(v.due(h, 0, true, 1000));
+    for (const int db : {20, 3}) { // good, weak
+        Listening w;
+        h.heard(1, Floor + db, Floor, 1000 + static_cast<std::uint32_t>(db));
+        CHECK(w.due(h, 1, true, 2000)); // the search at the start
+        const std::uint32_t t = 2000 + Listening::BurstMs;
+        CHECK_FALSE(w.due(h, 1, false, t));
+        CHECK(w.due(h, 1, true, t));
+        CHECK_FALSE(w.passing());
+        w.done(t);
+        CHECK_FALSE(w.due(h, 1, true, t + Listening::HopMs - 1));
+        CHECK(w.due(h, 1, true, t + Listening::HopMs));
+    }
+}
+
+TEST_CASE("not heard after the second beacon missed a minute apart, not between two 2 minutes apart")
+{
+    // A minute apart, 4.32 s: the silence up to the beacon after one, then
+    // after two missed.
+    CHECK(120'000U - 4'320U < HeardList::NotHeardMs);
+    CHECK(180'000U - 4'320U > HeardList::NotHeardMs);
+    // 2 minutes apart, 9.12 s or 2.04 s.
+    CHECK(120'000U - 2'040U < HeardList::NotHeardMs);
 }
 
 TEST_CASE("a pass made before the zone changed skips positions the zone no longer has")
@@ -347,58 +686,270 @@ TEST_CASE("another zone: the heard list follows its repeaters to their new posit
     CHECK(h.find(0) != nullptr);
 }
 
-TEST_CASE("lost: the gaps between bursts stay at the first")
+TEST_CASE("good: a search at the start, then after GoodGapMs; it waits while busy")
+{
+    HeardList h;
+    std::uint32_t t = 1000;
+    h.heard(0, Floor + 20, Floor, t);
+    Listening v;
+    CHECK_FALSE(v.due(h, 0, false, t, true)); // busy: it waits
+    std::uint32_t next = 0;
+    REQUIRE(v.bursts(t, next) == Listening::Bursts::Later);
+    CHECK(next == t);
+    CHECK(v.due(h, 0, false, t));
+    CHECK(v.passing());
+    CHECK(v.bursts(t, next) == Listening::Bursts::Now);
+    v.done(t);
+    CHECK_FALSE(v.due(h, 0, false, t + Listening::DwellMs - 1));
+    CHECK(v.due(h, 0, false, t + Listening::DwellMs));
+    CHECK_FALSE(v.due(h, 0, false, t + 2000, true)); // busy: no pass
+    t += Listening::BurstMs;
+    CHECK_FALSE(v.due(h, 0, false, t));
+    CHECK_FALSE(v.passing());
+    REQUIRE(v.bursts(t, next) == Listening::Bursts::Later);
+    CHECK(next == t + Listening::GoodGapMs);
+    h.heard(0, Floor + 20, Floor, t + Listening::GoodGapMs - 1000);
+    CHECK_FALSE(v.due(h, 0, false, t + Listening::GoodGapMs - 1));
+    CHECK(v.due(h, 0, false, t + Listening::GoodGapMs));
+}
+
+TEST_CASE("the search at the start goes on when the repeater in use is heard good, and ends when strong")
+{
+    HeardList h;
+    Listening v;
+    CHECK(v.due(h, 0, false, 1000)); // quiet: not heard yet
+    h.heard(0, Floor + 20, Floor, 5000);
+    CHECK(v.due(h, 0, false, 5000));
+    CHECK(v.due(h, 0, false, 1000 + Listening::BurstMs - 1));
+    CHECK_FALSE(v.due(h, 0, false, 1000 + Listening::BurstMs));
+    HeardList g;
+    Listening w;
+    CHECK(w.due(g, 0, false, 1000));
+    g.heard(0, Floor + 30, Floor, 5000);
+    CHECK_FALSE(w.due(g, 0, false, 5000));
+    CHECK_FALSE(w.passing());
+    std::uint32_t next = 0;
+    CHECK(w.bursts(5000, next) == Listening::Bursts::None);
+}
+
+TEST_CASE("a turn for the worse brings a search at once, one for the better does not")
 {
     const Levels l;
     HeardList h;
-    h.heard(0, Floor + 3, Floor, 1000); // faded below weak, then silent: lost
+    std::uint32_t t = 1000;
+    // Three readings at @p db: the level is @p db.
+    auto steady = [&](int db) {
+        for (int k = 0; k < 3; ++k) {
+            t += 5000;
+            h.heard(0, Floor + db, Floor, t, l);
+        }
+    };
     Listening v;
-    const std::uint32_t t0 = 1000 + HeardList::ValidMs;
-    REQUIRE(roaming::health(h, 0, l, t0) == Health::Lost);
-    CHECK(v.due(h, 0, l, false, t0));
-    CHECK_FALSE(v.due(h, 0, l, false, t0 + Listening::BurstMs));
-    std::uint32_t t = t0 + Listening::BurstMs;
-    for (int k = 0; k < 6; ++k) {
-        CHECK_FALSE(v.due(h, 0, l, false, t + Listening::FirstGapMs - 1));
-        CHECK(v.due(h, 0, l, false, t + Listening::FirstGapMs));
-        t += Listening::FirstGapMs + Listening::BurstMs;
+    steady(l.strongDb);
+    CHECK_FALSE(v.due(h, 0, false, t));
+    steady(l.strongDb - l.backDb - 1); // strong to good
+    REQUIRE(roaming::health(h, 0, t) == Health::Good);
+    CHECK(v.due(h, 0, false, t));
+    const std::uint32_t end = t + Listening::BurstMs;
+    steady(l.weakDb - 1); // good to weak while it runs: no second one after it
+    REQUIRE(roaming::health(h, 0, t) == Health::Weak);
+    CHECK(v.due(h, 0, false, t));
+    t = end;
+    CHECK_FALSE(v.due(h, 0, false, t));
+    steady(l.weakDb + l.backDb); // weak to good
+    REQUIRE(roaming::health(h, 0, t) == Health::Good);
+    CHECK_FALSE(v.due(h, 0, false, t));
+    steady(l.weakDb - 1);
+    CHECK(v.due(h, 0, false, t)); // weak again: one at once
+    CHECK(v.passing());
+}
+
+TEST_CASE("none in use yet: a search at once")
+{
+    const HeardList h;
+    Listening v;
+    CHECK(v.due(h, -1, false, 1000));
+    CHECK(v.passing());
+}
+
+TEST_CASE("a move: the search goes on, or one begins, unless the new one is strong")
+{
+    HeardList h;
+    h.heard(1, Floor + 10, Floor, 2000); // weak
+    Listening v;
+    CHECK(v.due(h, 0, false, 1000)); // not heard: a search
+    CHECK(v.due(h, 1, false, 2000)); // moved to the weak one: it goes on
+    CHECK(v.passing());
+    CHECK(v.due(h, 1, false, 1000 + Listening::BurstMs - 1));
+    CHECK_FALSE(v.due(h, 1, false, 1000 + Listening::BurstMs));
+    std::uint32_t t = 1000 + Listening::BurstMs + 1000;
+    h.heard(2, Floor + 18, Floor, t); // moved to a good one, none running
+    CHECK(v.due(h, 2, false, t));
+    CHECK(v.passing());
+    h.heard(3, Floor + 40, Floor, t + 1000); // moved to a strong one
+    CHECK_FALSE(v.due(h, 3, false, t + 1000));
+    CHECK_FALSE(v.passing());
+}
+
+TEST_CASE("not heard: a search at once, the gaps short again after it was heard")
+{
+    HeardList h;
+    h.heard(0, Floor + 20, Floor, 1000);
+    Listening v;
+    v.due(h, 0, false, 1000);
+    std::uint32_t t = 1000 + HeardList::NotHeardMs;
+    CHECK_FALSE(v.due(h, 0, false, t - 1));
+    CHECK(v.due(h, 0, false, t));
+    t += Listening::BurstMs;
+    for (const std::uint32_t gap : {60'000U, 120'000U, 240'000U, 300'000U, 300'000U}) {
+        CHECK_FALSE(v.due(h, 0, false, t + gap - 1));
+        CHECK(v.due(h, 0, false, t + gap));
+        t += gap + Listening::BurstMs;
+    }
+    h.heard(0, Floor + 20, Floor, t);
+    CHECK_FALSE(v.due(h, 0, false, t));
+    t += HeardList::NotHeardMs;
+    CHECK(v.due(h, 0, false, t));
+    t += Listening::BurstMs;
+    CHECK_FALSE(v.due(h, 0, false, t + 60'000 - 1));
+    CHECK(v.due(h, 0, false, t + 60'000));
+}
+
+TEST_CASE("weak: searches with gaps of 1, 2, 4, then 5 minutes, and single checks between them")
+{
+    HeardList h;
+    std::uint32_t last = 1000;
+    h.heard(0, Floor + 4, Floor, last);
+    auto hearUntil = [&](std::uint32_t t) {
+        while (last + 30'000 <= t) {
+            last += 30'000;
+            h.heard(0, Floor + 4, Floor, last);
+        }
+    };
+    Listening v;
+    std::uint32_t t = 1000;
+    CHECK(v.due(h, 0, false, t));
+    t += Listening::BurstMs;
+    for (const std::uint32_t gap : {60'000U, 120'000U, 240'000U, 300'000U, 300'000U}) {
+        hearUntil(t + gap - 1);
+        CHECK_FALSE(v.due(h, 0, false, t + gap - 1));
+        CHECK(v.due(h, 0, true, t + gap - 1)); // an idle transmission: a single check
+        CHECK_FALSE(v.passing());
+        hearUntil(t + gap);
+        CHECK(v.due(h, 0, false, t + gap));
+        CHECK(v.passing());
+        t += gap + Listening::BurstMs;
     }
 }
 
-TEST_CASE("quiet or lost: passes in bursts, with a dwell on the repeater in use between them")
+TEST_CASE("an unanswered wake-up never makes a repeater look better")
+{
+    HeardList h;
+    h.heard(0, Floor + 4, Floor, 1000);
+    h.unanswered(0, 2000);
+    CHECK(roaming::health(h, 0, 2000) == Health::Weak);
+    h.heard(1, Floor + 30, Floor, 1000);
+    h.unanswered(1, 2000);
+    CHECK(roaming::health(h, 1, 2000) == Health::Weak);
+}
+
+TEST_CASE("weak: a level too close to the noise on the channel, as well as a low one")
 {
     const Levels l;
+    HeardList h;
+    h.keep(0);
+    std::uint32_t t = 1000;
+    // Three readings at @p dbm: the level is @p dbm.
+    auto steady = [&](int dbm) {
+        for (int k = 0; k < 3; ++k) {
+            t += 5000;
+            h.heard(0, dbm, Floor, t, l);
+        }
+        return roaming::health(h, 0, t);
+    };
+    auto quiet = [&](int dbm) {
+        for (std::size_t k = 0; k < HeardList::NoiseReadings; ++k) {
+            t += HeardList::NoiseEveryMs;
+            h.quiet(dbm, t);
+        }
+    };
+    const int dbm = Floor + l.weakDb + l.backDb + 3;
+    CHECK(steady(dbm) == Health::Good);
+    quiet(dbm - 40); // a quiet channel changes nothing
+    CHECK(steady(dbm) == Health::Good);
+    quiet(dbm - l.snrDb);
+    CHECK(steady(dbm) == Health::Good);
+    quiet(dbm - l.snrDb + 1);
+    CHECK(steady(dbm) == Health::Weak);
+    CHECK(h.find(0)->noisy);
+    quiet(dbm - l.snrDb - l.backDb + 1); // good again only backDb past it
+    CHECK(steady(dbm) == Health::Weak);
+    quiet(dbm - l.snrDb - l.backDb);
+    CHECK(steady(dbm) == Health::Good);
+    // A low level is weak on a quiet channel too.
+    quiet(-120);
+    CHECK(steady(Floor + l.weakDb - 1) == Health::Weak);
+    CHECK_FALSE(h.find(0)->noisy);
+    // Other repeaters, and one not yet in use for long, go by the level.
+    quiet(-70);
+    h.heard(1, dbm, Floor, t, l);
+    CHECK_FALSE(h.find(1)->weak);
+    h.keep(1);
+    h.heard(1, dbm, Floor, t + 1000, l);
+    CHECK_FALSE(h.find(1)->weak);
+}
+
+TEST_CASE("the noise is the lowest of three readings, taken apart")
+{
+    HeardList h;
+    h.keep(0);
+    int dbm = 0;
+    h.quiet(-90, 1000);
+    h.quiet(-120, 1000 + HeardList::NoiseEveryMs - 1); // too soon
+    h.quiet(-95, 1000 + HeardList::NoiseEveryMs);
+    CHECK_FALSE(h.noise(dbm));                        // two only
+    h.quiet(-70, 1000 + 2 * HeardList::NoiseEveryMs); // another station
+    REQUIRE(h.noise(dbm));
+    CHECK(dbm == -95);
+    h.keep(0);
+    CHECK(h.noise(dbm));
+    h.keep(1); // another channel
+    CHECK_FALSE(h.noise(dbm));
+}
+
+TEST_CASE("not heard: passes in bursts, with a dwell on the repeater in use between them")
+{
     const HeardList h; // the one in use not heard: quiet
     Listening v;
     const std::uint32_t t0 = 5000;
-    CHECK(v.due(h, 0, l, false, t0));
+    CHECK(v.due(h, 0, false, t0));
     v.done(t0 + 4000); // a pass took four seconds
-    CHECK_FALSE(v.due(h, 0, l, false, t0 + 4000 + Listening::DwellMs - 1));
-    CHECK(v.due(h, 0, l, false, t0 + 4000 + Listening::DwellMs));
-    CHECK(v.due(h, 0, l, false, t0 + Listening::BurstMs - 1));
-    CHECK_FALSE(v.due(h, 0, l, false, t0 + Listening::BurstMs));
+    CHECK_FALSE(v.due(h, 0, false, t0 + 4000 + Listening::DwellMs - 1));
+    CHECK(v.due(h, 0, false, t0 + 4000 + Listening::DwellMs));
+    CHECK(v.due(h, 0, false, t0 + Listening::BurstMs - 1));
+    CHECK_FALSE(v.due(h, 0, false, t0 + Listening::BurstMs));
     const std::uint32_t b1 = t0 + Listening::BurstMs + Listening::FirstGapMs;
-    CHECK(v.due(h, 0, l, false, b1)); // a burst after the first gap
-    CHECK(v.due(h, 0, l, false, b1 + Listening::BurstMs - 1));
-    CHECK_FALSE(v.due(h, 0, l, false, b1 + Listening::BurstMs + Listening::FirstGapMs));
-    CHECK(v.due(h, 0, l, false, b1 + Listening::BurstMs + 2 * Listening::FirstGapMs)); // the gap doubled
+    CHECK(v.due(h, 0, false, b1)); // a burst after the first gap
+    CHECK(v.due(h, 0, false, b1 + Listening::BurstMs - 1));
+    CHECK_FALSE(v.due(h, 0, false, b1 + Listening::BurstMs + Listening::FirstGapMs));
+    CHECK(v.due(h, 0, false, b1 + Listening::BurstMs + 2 * Listening::FirstGapMs)); // the gap doubled
     // The gaps stop growing at the longest.
     std::uint32_t t = b1 + Listening::BurstMs;
     std::uint32_t gap = 2 * Listening::FirstGapMs;
     for (int k = 0; k < 6; ++k) {
         t += gap;
-        CHECK(v.due(h, 0, l, false, t));
+        CHECK(v.due(h, 0, false, t));
         t += Listening::BurstMs;
         gap = std::min(gap * 2, Listening::MaxGapMs);
     }
     CHECK(gap == Listening::MaxGapMs);
-    CHECK_FALSE(v.due(h, 0, l, false, t + Listening::MaxGapMs - 1));
-    CHECK(v.due(h, 0, l, false, t + Listening::MaxGapMs));
+    CHECK_FALSE(v.due(h, 0, false, t + Listening::MaxGapMs - 1));
+    CHECK(v.due(h, 0, false, t + Listening::MaxGapMs));
     // Heard again, then quiet again: a burst at once.
     HeardList g;
     g.heard(0, Floor + 8, Floor, 2'000'000);
-    CHECK(v.due(g, 0, l, true, 2'000'000));
-    CHECK(v.due(g, 0, l, false, 2'000'000 + HeardList::ValidMs));
+    CHECK(v.due(g, 0, true, 2'000'000));
+    CHECK(v.due(g, 0, false, 2'000'000 + HeardList::ValidMs));
 }
 
 TEST_CASE("a pass checks the heard ones strongest first, each frequency once")

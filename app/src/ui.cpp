@@ -504,11 +504,12 @@ std::string_view notRoamingText()
     }
     return roamingSites == 0 ? "No zone" : "Not set";
 }
-// How the repeater in use is doing, or what roaming is doing instead.
-lib::StaticString<9> roamStateText(const radio::RoamingView &v)
+// How the repeater in use is doing, by the name of its state, or what
+// roaming is doing instead.
+lib::StaticString<12> roamStateText(const radio::RoamingView &v)
 {
-    constexpr const char *States[] = {"Good", "Weak", "Quiet", "Lost"};
-    lib::StaticString<9> t;
+    constexpr const char *States[] = {"Strong", "Good", "Weak", "Not heard"};
+    lib::StaticString<12> t;
     if (!v.roaming) {
         t << notRoamingText();
     } else if (v.searching) {
@@ -517,14 +518,21 @@ lib::StaticString<9> roamStateText(const radio::RoamingView &v)
         t << "None";
     } else {
         t << States[static_cast<int>(v.health)];
+        // A good level can be weak too: too close to the noise.
+        for (std::uint8_t k = 0; k < v.count; ++k) {
+            if (v.entries[k].position == v.site && v.entries[k].noisy && v.health == services::roaming::Health::Weak) {
+                t << " (SNR)";
+            }
+        }
     }
     return t;
 }
-// Fills @p list with what roaming knows: the repeater in use, then each
-// repeater heard by its name with its level and the age of that level, the
-// one in use marked, and a row that searches now. The cursor stays on the
-// same row.
+// Fills @p list with what roaming knows: the state of the repeater in
+// use, the site search running in the background, then each repeater heard
+// by its name with its level while current and the age of that level, the
+// one in use marked, and a row that searches now. The cursor stays on the same row.
 constexpr std::uint8_t SearchNowRow = 0xFF;
+constexpr std::uint8_t SiteSearchRow = 0xFE;
 void fillRoamStatus(ListPicker &list)
 {
     radio::RoamingView &v = roamView;
@@ -532,6 +540,17 @@ void fillRoamStatus(ListPicker &list)
     const std::uint8_t at = list.empty() ? 0 : list.chosen();
     list.open("Roaming");
     list.add(0, "In use", roamStateText(v).view());
+    if (v.roaming && !v.searching && v.bursts != services::roaming::Listening::Bursts::None) {
+        lib::StaticString<10> when;
+        if (v.bursts == services::roaming::Listening::Bursts::Now) {
+            when << "now";
+        } else if (v.burstInMs == 0) {
+            when << "soon"; // once the repeater in use is not busy
+        } else {
+            when << "in " << (v.burstInMs + 59'999) / 60'000 << " min";
+        }
+        list.add(SiteSearchRow, "Site search", when.view());
+    }
     const std::uint32_t now = os::nowMs();
     for (std::uint8_t k = 0; k < v.count; ++k) {
         const services::roaming::HeardList::Entry &e = v.entries[k];
@@ -550,16 +569,22 @@ void fillRoamStatus(ListPicker &list)
                 text << static_cast<char>('0' + frac % 10);
             }
         }
-        // "-35 12s": level and its age; "--- 12s" for one in use that has
-        // not answered and has no level.
-        const std::uint32_t age = (now - e.measuredMs) / 1000;
+        // "-35 12s": a current level and its age, from the reading that
+        // last moved it, so that it does not drop to 0 s for each burst of a
+        // transmission still being read; "3m" once the level is old, as
+        // roaming no longer uses it; "--- 12s" for one in use that has not
+        // answered and has no level, aged from when it was last heard; "---"
+        // for one in use of which nothing was heard yet.
+        const std::uint32_t age = (now - e.levelMs()) / 1000;
         lib::StaticString<12> value;
-        if (e.samples > 0) {
-            value << e.levelDbm << ' ';
-        } else {
-            value << "--- ";
+        if (e.current(now)) {
+            value << e.levelDbm() << ' ';
+        } else if (e.samples == 0) {
+            value << (e.unanswered ? "--- " : "---");
         }
-        if (age < 100) {
+        if (e.samples == 0 && !e.unanswered) {
+            // no age
+        } else if (age < 100) {
             value << age << 's';
         } else if (age < 6000) {
             value << age / 60 << 'm';
@@ -905,7 +930,7 @@ void uiMain(void *)
         const Channel *ch = channels != nullptr && channels->current() ? &*channels->current() : nullptr;
         s.roaming = ch != nullptr && ch->digital() && ch->roaming && roamingSites > 0;
         s.roamSearching = roam.searching;
-        s.roamLost = roam.lost;
+        s.roamNotHeard = roam.lost;
         s.roamHz = roam.receiveHz;
         s.roamColourCode = roam.colourCode;
         s.roamPosition = roam.site + 1;
@@ -925,7 +950,7 @@ void uiMain(void *)
                     const auto &e = roamView.entries[i];
                     if (e.position == roam.site && e.current(now)) {
                         r.signalKnown = true;
-                        r.signalDbm = e.levelDbm;
+                        r.signalDbm = e.levelDbm();
                     }
                 }
             }
