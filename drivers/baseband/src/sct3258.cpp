@@ -236,13 +236,16 @@ bool Sct3258::nextReport(Packet &out)
 bool Sct3258::request(std::uint8_t type, std::span<const std::uint8_t> fields, Packet &reply, unsigned timeoutMs)
 {
     // Whatever is waiting now came before the request: keep the reports,
-    // drop the rest.
+    // drop the rest. Each pass reads a bounded number of words, so a long
+    // packet takes a few. A packet still half read is dropped too, so its
+    // tail cannot pass for the reply.
     Packet early;
-    for (int i = 0; i < MaxStalePackets && receive(early, 0); ++i) {
-        if (isReport(early)) {
+    for (int i = 0; i < 4 * MaxStalePackets && m_bus.dataWaiting(); ++i) {
+        if (receive(early, 0) && isReport(early)) {
             keep(early);
         }
     }
+    m_parser.reset();
     send(type, fields);
     // Reports may come before the reply; each restarts the wait, a bounded
     // number of times.

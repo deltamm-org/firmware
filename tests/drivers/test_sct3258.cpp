@@ -210,6 +210,44 @@ TEST_CASE("reports from the chip survive a request and never pass for its reply"
     CHECK(r.length == 14);
 }
 
+TEST_CASE("a long reply left from an earlier request never passes for the next one's")
+{
+    FakeSct3258 chip;
+    Sct3258 sct(chip, noDelay);
+    std::uint8_t ack = 0;
+    REQUIRE(sct.boot(Blob, ack) == Sct3258::BootResult::Ready);
+    // A text reply that came after its request gave up, longer than one poll.
+    const char text[] = "a late reply, longer than one poll";
+    std::vector<std::uint8_t> late = {Sct3258::QuerySoftware, static_cast<std::uint8_t>(sizeof text - 1)};
+    late.insert(late.end(), text, text + sizeof text - 1);
+    chip.queue(0x20, late);
+
+    const std::uint8_t cc[] = {Sct3258::DmrColourCode, 0x01};
+    CHECK(sct.control(cc) == 0);
+    Packet r;
+    CHECK_FALSE(sct.nextReport(r));
+}
+
+TEST_CASE("a late packet the drain stops inside of never passes for the next reply")
+{
+    FakeSct3258 chip;
+    Sct3258 sct(chip, noDelay);
+    std::uint8_t ack = 0;
+    REQUIRE(sct.boot(Blob, ack) == Sct3258::BootResult::Ready);
+    // Two long late replies, more than the drain before a request reads:
+    // it stops inside the second.
+    std::vector<std::uint8_t> late = {Sct3258::QuerySoftware, 250};
+    late.insert(late.end(), 250, 'x');
+    chip.queue(0x20, late);
+    chip.queue(0x20, late);
+
+    const std::uint8_t cc[] = {Sct3258::DmrColourCode, 0x01};
+    CHECK(sct.control(cc) == 0);
+    // The drain really stopped inside the second packet.
+    CHECK(chip.queuedAtLastPacket > 0);
+    CHECK(chip.queuedAtLastPacket < 6 + late.size());
+}
+
 TEST_CASE("a DMR data frame goes out with the colour code and is acknowledged")
 {
     FakeSct3258 chip;
