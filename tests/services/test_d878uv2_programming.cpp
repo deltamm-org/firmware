@@ -152,6 +152,51 @@ TEST_CASE("programming: when the PC goes quiet mid-write, the old codeplug stays
     CHECK(s.read(Block + 0x40) == Bytes(16, 0x22));
 }
 
+TEST_CASE("programming: a session whose first block failed does not refuse the next session's writes")
+{
+    Session s;
+    // The erase of the second copy fails once: nothing gets written.
+    const std::uint32_t erase = (Block + 0x20000) / 2048;
+    s.chip.failErases[erase] = true;
+    s.send("PROGRAM");
+    CHECK(s.send(writeCommand(Block + 0x100, 0x5A)) == Bytes{0x15});
+    CHECK(s.send("END") == Bytes{0x15});
+    CHECK_FALSE(s.p.takeCodeplugChanged());
+
+    s.chip.failErases.erase(erase);
+    s.send("PROGRAM");
+    CHECK(s.send(writeCommand(Block + 0x100, 0x5A)) == Bytes{0x06});
+    CHECK(s.send("END") == Bytes{0x06});
+    CHECK(s.p.takeCodeplugChanged());
+    s.send("PROGRAM");
+    CHECK(s.read(Block + 0x100) == Bytes(16, 0x5A));
+}
+
+TEST_CASE("programming: a session whose pages failed to program does not refuse the next settings save or session")
+{
+    Session s;
+    // The second copy erases, but none of its pages program.
+    const std::uint32_t first = (Block + 0x20000) / 2048;
+    for (std::uint32_t page = first; page < first + 0x20000 / 2048; ++page) {
+        s.chip.failPrograms[page] = true;
+    }
+    s.send("PROGRAM");
+    s.send(writeCommand(Block + 0x100, 0x5A));
+    CHECK(s.send("END") == Bytes{0x15});
+
+    s.chip.failPrograms.clear();
+    // The radio's own settings save, between two sessions.
+    CHECK(s.writer.write(Block + 0x200, Bytes(16, 0x33)));
+    CHECK(s.writer.finish());
+
+    s.send("PROGRAM");
+    CHECK(s.send(writeCommand(Block + 0x100, 0x5A)) == Bytes{0x06});
+    CHECK(s.send("END") == Bytes{0x06});
+    s.send("PROGRAM");
+    CHECK(s.read(Block + 0x100) == Bytes(16, 0x5A));
+    CHECK(s.read(Block + 0x200) == Bytes(16, 0x33));
+}
+
 TEST_CASE("programming: failed reads are not answered; a half command is dropped after a pause")
 {
     Session s;

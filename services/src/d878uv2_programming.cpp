@@ -79,6 +79,9 @@ void D878Uv2Programming::feed(std::span<const std::uint8_t> bytes, os::Ticks now
                     m_program.store(false);
                     continue;
                 }
+                // Each session starts with a clean writer: a failure in an
+                // earlier one does not refuse this one's writes.
+                m_writer.abandon();
                 m_have = 0;
                 m_lastAt = now;
                 constexpr std::uint8_t Answer[] = {'Q', 'X', Ack};
@@ -142,6 +145,9 @@ void D878Uv2Programming::command(Writer write)
         } else if (m_have == Leave.size()) {
             const bool wrote = m_writer.wrote();
             const bool ok = m_writer.finish();
+            // A failed session leaves the writer clean for the radio's own
+            // settings save.
+            m_writer.abandon();
             m_changed = m_changed || wrote;
             leave();
             write(std::span(ok ? &Ack : &Refused, 1));
