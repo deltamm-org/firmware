@@ -153,8 +153,31 @@ The thresholds count from the floor:
 
 | Name | Value | |
 |---|---|---|
-| Good | floor + 10 dB | a search stops here; no listening at or above it |
-| Weak | below floor + 6 dB | look for a better repeater; move to one 6 dB better |
+| Strong | floor + 24 dB | no listening, no moving at or above it |
+| Weak | floor + 14 dB | below it: look for a better repeater |
+| Usable | floor + 10 dB | a search that wakes repeaters stops here |
+
+Strong and Weak each end only 3 dB back past their level, so that a level
+wavering about either does not flip the state of the repeater in use. A
+new level after one went old is judged afresh.
+
+The level lags behind the signal (3.3), so Strong and Weak sit well above
+where calls begin to cut: that the radio notices late must not mean that
+it looks for another repeater too late. They leave room too for fading
+while moving, and for the repeater hearing the radio worse than the radio
+hears it, which the radio cannot measure. The values were selected based
+on real world measurements and simulation. Weak says that there is little
+room left, Usable that a repeater which answered is good enough to stop
+waking others; so Usable is lower.
+
+A strong signal does not help where the noise is strong as well. So the
+repeater in use is weak also when its level is less than 20 dB above the
+noise on its channel, until it is 23 dB above. The noise is read while
+nothing is on the air: the lowest of the last three readings, 20 s apart,
+so that another station there for a moment does not count. On a quiet
+channel this changes nothing. It only makes the radio look for a better
+repeater: repeaters are compared by level alone, as noise at the radio
+is the same for all of them, or nearly.
 
 These are fixed thresholds, as commercial DMR radios use: there the
 installer sets them per system after a coverage test. A floor learned on
@@ -168,25 +191,55 @@ steer listening and moving; a call always wakes the repeater first.
 
 | State | When |
 |---|---|
-| Good | heard lately at or above Weak |
-| Weak | heard lately below Weak, or heard lately but a wake-up went unanswered |
-| Quiet | not heard for 2 minutes, last heard at or above Weak; or none in use yet |
-| Lost | not heard for 2 minutes, and last heard below Weak or a wake-up went unanswered |
+| Strong | heard lately at or above Strong, or not since 3 dB below it |
+| Good | heard lately, neither Strong nor Weak |
+| Weak | heard lately below Weak or too close to the noise, or not since 3 dB above it; or heard lately but a wake-up went unanswered |
+| Not heard | silent for 121 s; not heard yet; or none in use |
 
-Silence alone never makes it lost: a quiet repeater looks the same as one
-out of reach, and many repeaters never send beacons. How it was last heard
-tells them apart: one that went silent while strong is likely idle, one
-that faded first likely out of reach. A full heard list never drops the
-repeater in use, so that this stays known.
+Until then a silent repeater keeps its state: it may be between two
+beacons, or idle. By 121 s two beacons a minute apart are missed, and a
+period of 2 minutes is not taken for silence. Longer ones are, between
+every two beacons: none were found in use. One limit serves every
+repeater; the beacon period is not learned.
+
+Silence means out of reach only if the repeater sends beacons. The design
+rests on this assumption: the repeaters of an area either all send
+beacons, or none does. Where none does, there is little to hear, and so
+little to move to. Where only some do, an idle repeater without beacons is
+left 121 s after its last call for another that is heard; PTT still works,
+as it wakes a repeater.
 
 ### 3.3 The heard list
 
-Up to 8 repeaters heard lately, each with its level (the average of the
-last two readings), how many readings and when. A level is current for 2
-minutes. It is read when the slot timing of a transmission is found.
-While a repeater keeps transmitting (calls back to back), each DMR burst
-from it keeps its level current; a carrier alone does not, since it may
-be another signal or noise.
+Up to 8 repeaters heard lately, each with its level, how many readings
+and when. A level is current for 135 s, not a whole number of minutes:
+beacons a minute or two apart would put the oldest reading right on the
+limit. So two readings of beacons two minutes apart fit within it, and
+one missed beacon a minute apart does not make the level old.
+
+A check or a search reads a repeater once: three level reads 60 ms
+apart, fewer if its carrier ends first. Every level, of the repeater in
+use or another, is a mean of reads in dBm: unlike a mean of their power,
+it does not lean on how many reads there were, so a level of three reads
+and one of a whole beacon compare. The repeater in use is read
+the same way whether it sends a beacon or a call: a reading is the mean
+of its DMR bursts over 5 s of a transmission, one after another while it
+goes on, so a beacon gives one and a call one every 5 s. Its last burst
+does not count when there are more: its level may be read after the
+carrier has gone. A reading cut
+short by the end of the transmission counts with 8 bursts or more, unless
+the same transmission gave one before: a beacon of more than 5 s is one
+reading too. A
+check of another repeater during it only pauses it: once back, it goes
+on within its 5 s, so a beacon stays one reading. Each burst also keeps
+the level current; a carrier alone does neither, since it may be
+another signal or noise.
+
+The level is the mean of the last two readings, none older than 135 s.
+So a repeater fading during a long call shows as weak within about 10 s,
+while one faded reading moves the level only half of the way. It follows
+beacons a minute apart within two of them; a third reading would take
+another minute. An old level is replaced.
 
 A wake-up the repeater in use did not answer marks it in the list until
 it is heard again. A repeater marked so and never heard, with no level,
@@ -195,11 +248,18 @@ leaves the list once another repeater is in use.
 ### 3.4 Busy and idle
 
 From the DMR heard on the repeater in use: **busy** while DMR came in the
-last 2 s, or during a call and for 10 s after its end (the gap between
-overs; a call that ends without a terminator ends when it is lost); **idle**
-while it has been on the air for 1.5 s with idle bursts only (a beacon,
-or hang time long after a call). A call starts with idle bursts too; its
-header follows well within 1.5 s.
+last 2 s, or during a call of interest and for 10 s after its end (the
+gap between overs; a call that ends without a terminator ends when it is
+lost); **idle** while it has been on the air for 1.5 s with idle bursts
+only (a beacon, or hang time long after a call). A call starts with idle
+bursts too; its header follows well within 1.5 s.
+
+A call of interest is one for this radio, or the radio's own
+transmission: a reply may follow it. A call for others counts as idle
+bursts: nothing for this radio plays during it or its replies, so
+listening goes on, and a repeater carrying other talkgroups' calls back
+to back is still checked. A call whose target is not known yet counts as
+of interest.
 
 ### 3.5 Listening (no transmitting)
 
@@ -210,18 +270,27 @@ A **check** tunes to another repeater's output for a moment: a carrier,
 then slot timing, then a burst with its colour code, whose level is
 read. An empty frequency costs about 0.1 s.
 
-- **The repeater in use is Good at the Good level:** no listening.
-- **Good below the Good level, or Weak:** single checks, only while the
-  repeater in use is idle, at most one every 400 ms. The radio hears
-  nothing on its own repeater then anyway.
-- **Quiet or Lost:** passes, check after check without going back in
-  between, in bursts: 1 minute, long enough to span a beacon period, then
-  gaps of 2 minutes doubling up to 5, so that a repeater met after a long
-  stretch without any is found within minutes. While Lost the gaps stay
-  at 2 minutes: no call on the repeater in use can be missed then, and
-  the next repeater, even one that only carries a call now and then, is
-  found sooner. After each pass the radio stays 0.5 s on the repeater in
-  use. No pass starts while it is busy.
+- **The repeater in use is Strong:** no listening.
+- **A search** is passes for one minute, long enough to span a beacon
+  period: check after check without going back in between, then 0.5 s on
+  the repeater in use. One comes as soon as the repeater in use turns
+  worse (Strong to Good, Good to Weak, and so on), when another may be
+  needed; after a move to one that is not Strong, as the first repeater
+  found need not be the best; and at the start. After it there is a gap:
+  9 minutes while Good (a search every 10 minutes), else 1 minute,
+  doubling up to 5, so that a repeater met after a long stretch without
+  any is found within minutes; a search for one of the reasons above
+  makes it 1 minute again. The gaps were selected based on real world
+  measurements. A search
+  that runs goes on over a move and over a turn for the better; Strong
+  ends it. It neither starts nor goes on while the repeater in use is
+  busy.
+- **Good or Weak**, between searches: single checks, only while the
+  repeater in use is idle (3.4), at most one every 400 ms; nothing for the
+  radio comes on its own repeater then anyway. Repeaters that beacon at
+  the same time as the one in use are heard this way; others are not, as
+  beacon times differ from area to area, which is what the searches are
+  for.
 - **Order of a pass:** the repeaters heard lately, strongest first, then
   the rest of the zone in its order. Each frequency once a pass.
 
@@ -231,10 +300,10 @@ Only with auto roaming on (the codeplug's setting, which Menu > Roaming >
 Roaming and `roam auto on|off` change), and never while the repeater in
 use is busy:
 
-- Weak: to one heard twice and 6 dB better;
-- Quiet: only to one heard at the Good level;
-- Lost: to the strongest heard; after fading out, only to one stronger
-  than the repeater in use was last heard.
+- Strong: never;
+- Good: to one heard twice and 6 dB better;
+- Weak: to one heard 6 dB better, once is enough;
+- Not heard: to the strongest heard, whatever its level.
 
 Moving back needs the same margin the other way, so the radio does not
 swing between two repeaters.
@@ -248,15 +317,14 @@ Search now is pressed, the radio searches, with auto roaming on or off:
 2. the repeaters heard lately, strongest first;
 3. the rest of the zone in its order, one try each.
 
-It stops at the first repeater at or above Good; otherwise it takes the
+It stops at the first repeater at or above Usable; otherwise it takes the
 strongest that answered. A repeater that answers is judged by its level
 in the heard list, so a current reading from before (a beacon) counts
 with the new one: one reading can be a few dB off. A repeater already on
 the air needs no wake-up; one that shows a carrier but no timing yet
 after a wake-up is slower to start and gets as long as one already on
 the air. Calls and searches wake a repeater the same way. A repeater in
-use that does not answer is marked: weak while it is still heard, lost
-once it is not.
+use that does not answer is marked: weak, until it is heard again or is not heard.
 
 ### 3.8 The zone's order
 
@@ -273,18 +341,26 @@ frequencies, as at the start. A pass starts afresh in the new order.
 ### 3.9 What the user sees
 
 - Under the channel name: the repeater in use, or `Searching...`.
-- `No repeater` while the repeater in use is lost; `No repeater answered`
+- `Not heard` while the repeater in use is not heard; `No repeater answered`
   when a search found none.
-- Menu > Roaming > Status: the state of the repeater in use, then each
-  repeater heard by its name, with its level and age, a pointer marking
-  the one in use; on an FM channel `DMR only`.
+- Menu > Roaming > Status: the state of the repeater in use, by the same
+  name as in roaming (Strong, Good, Weak, Not heard), `Weak (SNR)` when
+  its level is good but too close to the noise;
+  `Site search` with when the next search starts, `soon` when one waits
+  for the repeater in use to be free, or `now`; none while Strong; then
+  the repeater in use, `---` while nothing was heard of it yet, and each
+  other repeater heard, by its name, with its level while current and its
+  age, counted from the reading that last set the level (so not reset by
+  each burst of a transmission being read), or only its age once the level
+  is old, a pointer marking the one in use; on an FM channel `DMR only`.
 - Menu > Roaming > Automatic (auto roaming) and Roam zone take effect at
   once and are written to the codeplug. With auto roaming off the radio
   does nothing on its own: no listening and no moves. PTT, the roam key
   and Search now still search, in the order of what those searches heard
   and then the zone's own order.
 - The console: `roam` logs the state and the heard list; each check
-  (with the level read, also on an empty channel), search and move is
+  (with the level read, also on an empty channel), search, move and change
+  of state (with the level and the noise) is
   logged.
 
 ### 3.10 Left out on purpose
@@ -293,7 +369,7 @@ Simulation and testing showed these cost more than they gave:
 learning beacon timing and visiting other repeaters at their beacons,
 automatic searches that wake repeaters, the codeplug's range check,
 a second weak level with its own margin, listening while the repeater in
-use is at the Good level, taking silence alone as lost, a minimum time
+use is Strong, a minimum time
 between moves, resuming a search where the last one stopped, and learned
 noise floors.
 
