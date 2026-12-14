@@ -45,13 +45,20 @@ inline constexpr std::uint32_t PllFromHxtal = 1u << 16; // else IRC8M / 2
 inline constexpr std::uint32_t UsbClockMask = (3u << 22) | (1u << 31);
 inline constexpr std::uint32_t UsbClockPllDiv2p5 = 2u << 22;
 
-/// PLL multiplier field: bits 21:18 hold bits 3:0, bit 27 bit 4, bit 30 bit 5
-/// of (multiplier - 2).
+/// PLL multiplier field (x2..x63): bits 21:18 hold bits 3:0, bit 27 bit 4,
+/// bit 30 bit 5 of the code. The code is (multiplier - 2) up to x16 and
+/// (multiplier - 1) from x17, since two codes both mean x16.
 constexpr std::uint32_t pllMultiplier(unsigned multiplier)
 {
-    const std::uint32_t m = multiplier - 2;
+    const std::uint32_t m = multiplier <= 16 ? multiplier - 2 : multiplier - 1;
     return ((m & 0xFu) << 18) | (((m >> 4) & 1u) << 27) | (((m >> 5) & 1u) << 30);
 }
+static_assert(pllMultiplier(10) == 8u << 18);
+static_assert(pllMultiplier(16) == 14u << 18);
+static_assert(pllMultiplier(17) == 1u << 27);
+static_assert(pllMultiplier(30) == ((13u << 18) | (1u << 27))); // 4 MHz internal
+static_assert(pllMultiplier(33) == 1u << 30);
+static_assert(pllMultiplier(63) == ((14u << 18) | (1u << 27) | (1u << 30)));
 
 inline constexpr std::uint32_t AdcPrescalerMask = (3u << 14) | (1u << 28);
 inline constexpr std::uint32_t AdcApb2Div8 = 3u << 14;
