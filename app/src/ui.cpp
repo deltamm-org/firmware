@@ -1838,6 +1838,10 @@ void uiMain(void *)
                                }
                            },
                            [&](const EncoderClicks &c) {
+                               // Refused clicks are dropped.
+                               static std::int32_t lastClicks = 0;
+                               const std::int32_t moved = c.clicks - lastClicks;
+                               lastClicks = c.clicks;
                                useLight(d);
                                if (!hardwareUp()) {
                                    refuseNotReady(true);
@@ -1848,9 +1852,6 @@ void uiMain(void *)
                                    onLockVerdict(v);
                                    return;
                                }
-                               static std::int32_t lastClicks = 0;
-                               const std::int32_t moved = c.clicks - lastClicks;
-                               lastClicks = c.clicks;
                                if constexpr (HasKeyTest) {
                                    keyTest.setClicks(c.clicks);
                                }
