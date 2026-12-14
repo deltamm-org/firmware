@@ -693,7 +693,7 @@ void ListPicker::open(std::string_view title)
 {
     m_count = 0;
     m_cursor = 0;
-    m_marked = MaxItems;
+    m_marked = 0;
     copyText(m_title, title);
 }
 
@@ -721,7 +721,7 @@ void ListPicker::mark(std::uint8_t id)
 {
     for (std::size_t i = 0; i < m_count; ++i) {
         if (m_ids[i] == id) {
-            m_marked = i;
+            m_marked = i + 1;
         }
     }
 }
@@ -741,7 +741,7 @@ void ListPicker::draw(Display &d, std::string_view hint)
     const std::size_t first = firstShown(m_cursor, m_count, ListRows);
     std::size_t n = 0;
     for (; n < std::size(rows) && first + n < m_count; ++n) {
-        rows[n] = {m_text[first + n], m_value[first + n], false, first + n == m_marked};
+        rows[n] = {m_text[first + n], m_value[first + n], false, first + n + 1 == m_marked};
     }
     drawListScreen(d, m_title, std::span(rows, n), first, m_count, m_cursor, hint);
 }

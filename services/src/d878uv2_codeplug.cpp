@@ -586,7 +586,9 @@ std::optional<RoamingSite> D878Uv2Codeplug::roamingRepeater(unsigned index)
     RoamingSite site;
     site.receiveHz = *rx * 10;
     site.transmitHz = *tx * 10;
-    site.colourCode = r[8] <= 15 ? r[8] : RoamingSite::ChannelColourCode;
+    if (r[8] <= 15) {
+        site.colourCode = r[8];
+    }
     return site;
 }
 
