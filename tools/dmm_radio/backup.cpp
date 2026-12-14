@@ -16,6 +16,10 @@
 
 namespace {
 
+// Ends the problem for a mismatch between two reads. Saved manifests hold
+// it, so the wording must not change.
+constexpr QLatin1StringView ReadMismatch("read differently twice");
+
 // AnyTone D878UVII. The radio keeps its per-unit data in SPI NAND, in
 // 128 KB blocks with an A and a B copy 0x20000 apart; the programming
 // link always returns whichever copy is marked valid.
@@ -115,7 +119,7 @@ bool readBackup(CpsClient &client, const RadioIdentity &identity, const RadioLay
                 return false;
             }
             if (first != second) {
-                backup.problems.append(QStringLiteral("%1 read differently twice").arg(part.name));
+                backup.problems.append(QStringLiteral("%1 %2").arg(part.name, ReadMismatch));
             }
         }
         backup.data.insert(part.name, first);
@@ -129,7 +133,7 @@ void checkBackup(const RadioLayout &layout, Backup &backup)
     // Keep problems found while reading (a mismatch between two reads).
     QStringList problems;
     for (const QString &p : std::as_const(backup.problems)) {
-        if (p.endsWith(QStringLiteral("read differently twice"))) {
+        if (p.endsWith(ReadMismatch)) {
             problems.append(p);
         }
     }
@@ -274,6 +278,12 @@ bool loadBackup(const QString &folder, Backup &backup, QString *error)
     backup.identity.bands = static_cast<quint8>(m.value(QStringLiteral("bands")).toInt());
     backup.created = QDateTime::fromString(m.value(QStringLiteral("created")).toString(), Qt::ISODate);
     backup.complete = m.value(QStringLiteral("complete")).toBool();
+    // A mismatch between the two reads is known only from the manifest;
+    // checkBackup() keeps it and works out the rest again.
+    const QJsonArray saved = m.value(QStringLiteral("problems")).toArray();
+    for (const QJsonValue &p : saved) {
+        backup.problems.append(p.toString());
+    }
 
     QStringList hashProblems;
     const QJsonArray parts = m.value(QStringLiteral("parts")).toArray();

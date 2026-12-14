@@ -74,7 +74,8 @@ void checkBackup(const RadioLayout &layout, Backup &backup);
 /// Writes @p backup under @p root/<radio id>/<time>/. Returns the folder.
 QString saveBackup(const Backup &backup, const QString &root, QString *error);
 
-/// Loads a saved backup, re-hashes its files and re-runs the checks.
+/// Loads a saved backup, re-hashes its files and re-runs the checks,
+/// keeping the read mismatches its manifest lists.
 bool loadBackup(const QString &folder, Backup &backup, QString *error);
 
 /// Finds the newest verified full backup under @p root, for @p radioId, or,
