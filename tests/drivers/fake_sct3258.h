@@ -20,6 +20,8 @@ public:
     bool answerBoot = true;
     std::uint8_t bootAck = 0x01;
     std::vector<std::vector<std::uint8_t>> packets; // fields of each packet received, type first
+    /// Bytes still queued for the host when the last packet was received.
+    std::size_t queuedAtLastPacket = 0;
     std::size_t bootBytes = 0;
     bool oddWriteSeen = false;
     /// A chip that has stopped working: no replies at all.
@@ -80,6 +82,7 @@ private:
             if (m_in.size() == total) {
                 std::vector<std::uint8_t> fields(m_in.begin() + 5, m_in.begin() + 6 + static_cast<std::ptrdiff_t>(length));
                 packets.push_back(fields);
+                queuedAtLastPacket = m_out.size();
                 answer(fields);
                 m_in.clear();
             }
