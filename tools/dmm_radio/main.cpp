@@ -479,6 +479,11 @@ int commandCheckBackup(const QStringList &args, const QString &portRequest, cons
     bool allMatch = report.badChunks.isEmpty();
     for (const BackupPart &part : layout->parts) {
         if (!backup.data.contains(part.name)) {
+            // A quick backup has no full-only parts.
+            if (!part.fullOnly || backup.complete) {
+                out() << "  " << part.name << ": not in the backup" << Qt::endl;
+                allMatch = false;
+            }
             continue;
         }
         const QByteArray saved = backup.data.value(part.name);
@@ -500,11 +505,17 @@ int commandCheckBackup(const QStringList &args, const QString &portRequest, cons
         }
         if (saved.size() == now.size() && differing == 0) {
             out() << "  " << part.name << ": identical (" << saved.size() << " bytes)" << Qt::endl;
-        } else {
-            allMatch = false;
-            out() << "  " << part.name << ": DIFFERENT, " << differing << " bytes, first at 0x"
-                  << QString::number(part.address + static_cast<quint32>(first), 16) << Qt::endl;
+            continue;
         }
+        allMatch = false;
+        out() << "  " << part.name << ": DIFFERENT";
+        if (differing > 0) {
+            out() << ", " << differing << " bytes, first at 0x" << QString::number(part.address + static_cast<quint32>(first), 16);
+        }
+        if (saved.size() != now.size()) {
+            out() << ", size: " << saved.size() << " bytes saved, " << now.size() << " read";
+        }
+        out() << Qt::endl;
     }
     out() << (allMatch ? "Result:   the radio's data matches the backup" : "Result:   MISMATCH") << Qt::endl;
     return allMatch ? 0 : 1;
