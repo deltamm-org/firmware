@@ -11,6 +11,7 @@
 
 #include "dmm/lib/format.h"
 #include "dmm/os/os.h"
+#include "dmm/services/roaming.h"
 
 #include <cstdint>
 
@@ -46,6 +47,7 @@ struct Heard
 {
     bool cut = false;                       // a waiting message ended it first
     std::uint8_t colourCode = NoColourCode; // of a burst heard after slot timing
+    services::roaming::LevelMean level;     // of the repeater whose burst it was
     int rssiDbm = 0;                        // the level read, also with nothing on the air
 };
 // Listens on the frequency set by useRepeater(), without transmitting: a
@@ -63,8 +65,8 @@ enum class Wake : std::uint8_t
     Refused, // the transmitter refused; @p problem says why
 };
 Wake wakeRepeater(int tries, const char *&problem);
-// The level read now, averaged over a few readings.
-int readLevel();
+// The level of the repeater on the air here, over a few reads.
+services::roaming::LevelMean readLevel();
 // Receives on the frequency set by useRepeater() again, after listening
 // elsewhere.
 void backHere();

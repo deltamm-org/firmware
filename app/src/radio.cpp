@@ -141,6 +141,10 @@ constexpr os::Ticks FindSyncMs = 720;
 constexpr os::Ticks RepeaterWakeMs = 360;
 // Reports this soon after a retune may still come from the frequency left.
 constexpr os::Ticks StaleMs = 20;
+// A level is the mean of this many reads, far enough apart that in fading
+// they differ.
+constexpr int LevelReads = 3;
+constexpr os::Ticks LevelEveryMs = 60;
 
 // Transmit only inside the 2 m and 70 cm amateur bands.
 struct Band
@@ -414,8 +418,8 @@ void fmReceive()
 void endCall(const char *why)
 {
     // The gap between overs counts from the call's end, also when it ends
-    // without a terminator.
-    if (inCall || callIgnored) {
+    // without a terminator; a call for others leaves none.
+    if (inCall) {
         roam::callHeard();
     }
     callIgnored = false;
@@ -492,7 +496,7 @@ void onDmrEvent(const services::dmr::Event &e)
         break;
     case Kind::Burst: {
         burstColourCode = e.colourCode;
-        roam::burst(e.colourCode, e.voice || e.type != DataType::Idle);
+        roam::burst(e.colourCode, e.voice || e.type != DataType::Idle, fm->status().rssiDbm);
         const bool lcBurst = e.voice || e.type == DataType::VoiceLcHeader || e.type == DataType::TerminatorWithLc;
         const auto lc = lcBurst ? services::dmr::FullLc::decode(e.payload()) : std::nullopt;
         // Idle bursts repeat the same fill; the first of each transmission
@@ -653,6 +657,9 @@ void pollDmr()
         carrierGate.update(s.carrier);
         showCarrier(carrierGate.heard());
         noteLevel(s.rssiDbm);
+        if (!carrierHeard) {
+            roam::quiet(s.rssiDbm);
+        }
     }
     withBaseband([](auto &b) {
         services::dmr::Event e;
@@ -964,7 +971,10 @@ Heard listenHere(os::Ticks carrierMs, os::Ticks timingMs, os::Ticks burstMs)
         awaitDmrEvent(services::dmr::Event::Kind::Burst, burstMs);
         h.colourCode = burstColourCode;
     }
-    h.rssiDbm = fm->status().rssiDbm;
+    if (h.colourCode != NoColourCode) {
+        h.level = readLevel();
+    }
+    h.rssiDbm = h.level.count() > 0 ? h.level.dbm() : fm->status().rssiDbm;
     return h;
 }
 
@@ -1014,15 +1024,23 @@ Wake wakeRepeater(int tries, const char *&problem)
     return problem != nullptr ? Wake::Refused : Wake::NoAnswer;
 }
 
-int readLevel()
+services::roaming::LevelMean readLevel()
 {
-    constexpr int Reads = 8;
-    int sum = 0;
-    for (int r = 0; r < Reads; ++r) {
-        sum += fm->status().rssiDbm;
-        os::sleepMs(10);
+    services::roaming::LevelMean mean;
+    int dbm = fm->status().rssiDbm;
+    bool lost = false;
+    for (int r = 1; r < LevelReads && !lost; ++r) {
+        lost = awaitDmrEvent(services::dmr::Event::Kind::CarrierLost, LevelEveryMs);
+        if (!lost) {
+            mean.add(dbm);
+            dbm = fm->status().rssiDbm;
+        }
     }
-    return sum / Reads;
+    // Read close to the end of the carrier, the newest may be of no signal.
+    if (!lost || mean.count() == 0) {
+        mean.add(dbm);
+    }
+    return mean;
 }
 
 void backHere()
@@ -1127,6 +1145,8 @@ void stopTransmit(const char *why)
     fm->endTransmit();
     withBaseband([](auto &b) { b.setMicrophone(false); });
     transmitting = false;
+    // A reply may follow: the gap between overs counts from here.
+    roam::callHeard();
     power::release(power::AwakeReason::Transmit);
     showTransmitting(false);
     log::info("fm") << "transmit off (" << why << ") after " << (os::nowMs() - transmitStarted) / 100 / 10 << "."
@@ -1446,8 +1466,12 @@ void radioMain(void *)
             pttTimed = false;
             stopTransmit("console PTT time");
         }
-        if (inCall || callIgnored) {
+        // Roaming holds back for a call for this radio and for its own
+        // transmission, not for a call for others.
+        if (inCall || transmitting) {
             roam::callHeard();
+        } else if (callIgnored) {
+            roam::otherCall();
         }
         roam::step();
         saveStep();

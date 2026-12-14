@@ -54,7 +54,10 @@ roaming::Listening listener;
 bool searching = false;
 bool away = false;
 // The screen shows that no repeater answered.
-bool shownLost = false;
+bool shownNotHeard = false;
+// The state last logged, and of which repeater.
+roaming::Health loggedState = roaming::Health::NotHeard;
+int loggedSite = -1;
 
 // A probe listens this long for a repeater already on the air before it
 // wakes it.
@@ -108,12 +111,12 @@ int floorAt(int i)
     return board::roamingFloorDbm(siteAt(i).receiveHz);
 }
 
-// Repeater @p i heard at @p dbm.
-void noteHeard(int i, int dbm)
+// Repeater @p i heard at @p level.
+void noteHeard(int i, const roaming::LevelMean &level)
 {
     const int floorDbm = floorAt(i); // takes sitesLock itself
     sitesLock.lock();
-    heardList.heard(static_cast<std::uint8_t>(i), dbm, floorDbm, os::nowMs());
+    heardList.heard(static_cast<std::uint8_t>(i), level, floorDbm, os::nowMs(), Levels);
     sitesLock.unlock();
 }
 
@@ -131,7 +134,7 @@ int heardLevelDb(int i, int fallbackDb)
 roaming::Health healthNow()
 {
     sitesLock.lock();
-    const roaming::Health h = roaming::health(heardList, site, Levels, os::nowMs());
+    const roaming::Health h = roaming::health(heardList, site, os::nowMs());
     sitesLock.unlock();
     return h;
 }
@@ -150,8 +153,8 @@ void tuneTo(int i)
 void showRoaming(bool searchShown)
 {
     if (roamingChannel) {
-        shownLost = !searchShown && healthNow() == roaming::Health::Lost;
-        ui::post(ui::Roaming{searchShown, shownLost, static_cast<std::int8_t>(site), tunedHz(), tunedColourCode()});
+        shownNotHeard = !searchShown && healthNow() == roaming::Health::NotHeard;
+        ui::post(ui::Roaming{searchShown, shownNotHeard, static_cast<std::int8_t>(site), tunedHz(), tunedColourCode()});
     }
 }
 
@@ -160,6 +163,7 @@ void backToBase()
 {
     tuneTo(site);
     backHere();
+    activity.back(os::nowMs());
     away = false;
 }
 
@@ -262,8 +266,9 @@ struct Probe
         // One reading varies by a few dB from one transmission to the next:
         // read over a few bursts, and judge the repeater by its level in the
         // heard list, which also counts a current reading from before.
-        p.rssiDbm = readLevel();
-        noteHeard(i, p.rssiDbm);
+        const roaming::LevelMean level = readLevel();
+        p.rssiDbm = level.dbm();
+        noteHeard(i, level);
         p.levelDb = heardLevelDb(i, p.rssiDbm - floorAt(i));
     }
     logProbe(i, p);
@@ -293,11 +298,11 @@ lib::StaticString<12> seconds(std::uint32_t ms)
         line << "heard: repeater " << e.position + 1 << ", " << mhz(siteAt(e.position).receiveHz).view()
              << " MHz, ";
         if (e.samples > 0) {
-            line << e.levelDbm << " dBm ";
+            line << e.levelDbm() << " dBm ";
         } else {
             line << "no level, ";
         }
-        line << seconds(now - e.measuredMs).view() << " s ago" << (e.unanswered ? ", unanswered" : "");
+        line << seconds(now - e.levelMs()).view() << " s ago" << (e.unanswered ? ", unanswered" : "");
     }
 }
 
@@ -338,7 +343,7 @@ lib::StaticString<12> seconds(std::uint32_t ms)
     sitesLock.lock();
     const std::size_t n = roaming::searchOrder(heardList, skipCurrent ? -1 : site, count, os::nowMs(), order);
     sitesLock.unlock();
-    roaming::Pick pick(Levels.goodDb);
+    roaming::Pick pick(Levels.usableDb);
     std::size_t tried = 0;
     bool done = false;
     while (tried < n && !done && !searchInterrupted()) {
@@ -367,9 +372,67 @@ lib::StaticString<12> seconds(std::uint32_t ms)
     return best >= 0;
 }
 
+constexpr const char *States[] = {"strong", "good", "weak", "not heard"};
+
+// The state of the repeater in use and what it rests on.
+[[gnu::noinline]] void logState(roaming::Health state)
+{
+    sitesLock.lock();
+    const roaming::HeardList::Entry *e = site >= 0 ? heardList.find(static_cast<std::uint8_t>(site)) : nullptr;
+    const bool heard = e != nullptr && e->samples > 0;
+    const int dbm = heard ? e->levelDbm() : 0;
+    const bool noisy = e != nullptr && e->noisy;
+    int noise = 0;
+    const bool noiseKnown = heardList.noise(noise);
+    sitesLock.unlock();
+    auto line = log::info("roam");
+    line << "repeater " << site + 1 << ": " << States[static_cast<int>(state)];
+    if (heard) {
+        line << ", level " << dbm << " dBm";
+    }
+    if (noiseKnown) {
+        line << ", noise " << noise << " dBm";
+    }
+    if (heard && noiseKnown) {
+        line << ", SNR " << dbm - noise << " dB";
+    }
+    line << (noisy ? " (SNR)" : "");
+}
+
+// A new reading of the repeater in use, how far it is above the noise, and
+// the level it gives.
+[[gnu::noinline]] void logReading()
+{
+    static std::uint32_t loggedMs = 0;
+    static int loggedOf = -1;
+    sitesLock.lock();
+    const roaming::HeardList::Entry *e = site >= 0 ? heardList.find(static_cast<std::uint8_t>(site)) : nullptr;
+    const bool fresh = e != nullptr && e->readings > 0 && (e->readingMs[0] != loggedMs || site != loggedOf);
+    int reading = 0;
+    int dbm = 0;
+    int reads = 0;
+    if (fresh) {
+        loggedMs = e->readingMs[0];
+        loggedOf = site;
+        reading = (e->reading16Dbm[0] + 8) >> 4;
+        dbm = e->levelDbm();
+        reads = e->reads;
+    }
+    int noise = 0;
+    const bool noiseKnown = heardList.noise(noise);
+    sitesLock.unlock();
+    if (!fresh) {
+        return;
+    }
+    auto line = log::info("roam");
+    line << "reading " << reading << " dBm of " << reads << ", level " << dbm << " dBm";
+    if (noiseKnown) {
+        line << ", noise " << noise << " dBm, SNR " << reading - noise << " dB";
+    }
+}
+
 [[gnu::noinline]] void logMove(int to, roaming::Health state)
 {
-    constexpr const char *States[] = {"good", "weak", "quiet", "lost"};
     log::info("roam") << "moving from repeater " << site + 1 << " (" << States[static_cast<int>(state)]
                       << ") to repeater " << to + 1;
 }
@@ -394,6 +457,9 @@ lib::StaticString<12> seconds(std::uint32_t ms)
 [[gnu::noinline]] bool check(int i)
 {
     away = true;
+    sitesLock.lock();
+    heardList.pause();
+    sitesLock.unlock();
     tuneTo(i);
     const std::uint32_t hz = tunedHz();
     const Heard h = listenHere(CheckCarrierMs, CheckTimingMs, CheckBurstMs);
@@ -406,7 +472,7 @@ lib::StaticString<12> seconds(std::uint32_t ms)
     // Also with nothing found, the level is logged: on an empty channel it
     // shows the noise there.
     if (found >= 0) {
-        noteHeard(found, h.rssiDbm);
+        noteHeard(found, h.level);
     }
     logCheck(hz, found, h.rssiDbm, h.cut);
     return h.cut;
@@ -440,8 +506,7 @@ void scanPass()
 // Roaming between calls, with auto roaming on only. Nothing moves, and no
 // pass starts, while the repeater in use is busy. Listening runs while the
 // repeater in use is not clearly good: single checks during its idle
-// transmissions while it is heard, passes in bursts while it is quiet or
-// lost.
+// transmissions while it is heard, passes in bursts not heard.
 void roamStep()
 {
     if (!roamingChannel || !canRoam()) {
@@ -454,27 +519,31 @@ void roamStep()
         sitesLock.unlock();
         return;
     }
-    const roaming::Health state = roaming::health(heardList, site, Levels, now);
+    const roaming::Health state = roaming::health(heardList, site, now);
     const bool busy = activity.busy(now);
-    const bool passes = state == roaming::Health::Quiet || state == roaming::Health::Lost;
     const int to = automatic && !busy ? roaming::moveTo(heardList, site, state, Levels, now) : -1;
-    const bool listen = automatic && to < 0 && !(passes && busy) &&
-        listener.due(heardList, site, Levels, activity.idle(now), now);
+    const bool listen = automatic && to < 0 && listener.due(heardList, site, activity.idle(now), now, busy);
+    const bool pass = listen && listener.passing();
     int next = -1;
-    if (listen && !passes) {
+    if (listen && !pass) {
         for (std::size_t i = 0; i < siteCount; ++i) {
             hz[i] = sites[i].receiveHz;
         }
         next = listener.next(heardList, std::span<const std::uint32_t>(hz, siteCount), site, now);
     }
     sitesLock.unlock();
-    if ((state == roaming::Health::Lost) != shownLost) {
+    if (state != loggedState || site != loggedSite) {
+        loggedState = state;
+        loggedSite = site;
+        logState(state);
+    }
+    if ((state == roaming::Health::NotHeard) != shownNotHeard) {
         showRoaming(false);
     }
     if (to >= 0) {
         logMove(to, state);
         useSite(to);
-    } else if (listen && passes) {
+    } else if (pass) {
         scanPass();
         listener.done(os::nowMs());
     } else if (next >= 0) {
@@ -548,25 +617,49 @@ void callHeard()
     }
 }
 
-void level(int dbm)
+void otherCall()
 {
-    if (roamingChannel && !away && site >= 0) {
-        noteHeard(site, dbm);
+    if (roamingChannel && !away) {
+        activity.otherCall(os::nowMs());
     }
 }
 
-void burst(std::uint8_t colourCode, bool call)
+void level(int dbm)
+{
+    if (roamingChannel && !away && site >= 0) {
+        // A reading of the repeater in use begins; its bursts make it.
+        const int floorDbm = floorAt(site); // takes sitesLock itself
+        sitesLock.lock();
+        heardList.started(static_cast<std::uint8_t>(site), dbm, floorDbm, os::nowMs(), Levels);
+        sitesLock.unlock();
+    }
+}
+
+void burst(std::uint8_t colourCode, bool call, int dbm)
 {
     if (!roamingChannel || away) {
         return;
     }
     const std::uint32_t now = os::nowMs();
+    const bool ours = site >= 0 && colourCode == tunedColourCode();
     activity.heard(call, now);
-    // Its level is read when its slot timing is found, which stays locked
-    // through back-to-back calls: each burst keeps it current meanwhile.
-    if (site >= 0 && colourCode == tunedColourCode()) {
+    // Its slot timing stays locked through back-to-back calls: meanwhile
+    // its bursts keep it current and are read every few seconds, so that
+    // a level changing during a long call is followed.
+    if (ours) {
+        const int floorDbm = floorAt(site); // takes sitesLock itself
         sitesLock.lock();
-        heardList.stillHeard(static_cast<std::uint8_t>(site), now);
+        heardList.stillHeard(static_cast<std::uint8_t>(site), dbm, floorDbm, now, Levels);
+        sitesLock.unlock();
+    }
+}
+
+void quiet(int dbm)
+{
+    const std::uint32_t now = os::nowMs();
+    if (roamingChannel && !away && site >= 0 && activity.silent(now)) {
+        sitesLock.lock();
+        heardList.quiet(dbm, now);
         sitesLock.unlock();
     }
 }
@@ -634,11 +727,18 @@ void logStatus()
                       << ", " << sitesKnown() << " repeaters, in use: " << site + 1 << " ("
                       << mhz(tunedHz()).view() << " MHz, colour code " << tunedColourCode()
                       << "), automatic " << (automatic ? "on" : "off");
+    logState(healthNow());
     logHeardList();
 }
 
 void step()
 {
+    sitesLock.lock();
+    heardList.flush(os::nowMs());
+    sitesLock.unlock();
+    if (roamingChannel) {
+        logReading();
+    }
     roamStep();
 }
 
@@ -654,13 +754,27 @@ void roamingView(RoamingView &out)
     out.roaming = roamingChannel;
     out.searching = searching;
     out.site = site;
-    out.health = services::roaming::health(heardList, site, Levels, os::nowMs());
-    out.count = static_cast<std::uint8_t>(heardList.entries().size());
-    for (std::size_t k = 0; k < out.count; ++k) {
-        out.entries[k] = heardList.entries()[k];
-        const std::uint8_t i = out.entries[k].position;
-        out.receiveHz[k] = i < siteCount ? sites[i].receiveHz : 0;
+    out.health = services::roaming::health(heardList, site, os::nowMs());
+    out.count = 0;
+    auto add = [&](const services::roaming::HeardList::Entry &e) {
+        out.entries[out.count] = e;
+        out.receiveHz[out.count++] = e.position < siteCount ? sites[e.position].receiveHz : 0;
+    };
+    if (site >= 0) {
+        services::roaming::HeardList::Entry own;
+        own.position = static_cast<std::uint8_t>(site);
+        const auto *e = heardList.find(own.position);
+        add(e != nullptr ? *e : own);
     }
+    for (const services::roaming::HeardList::Entry &e : heardList.entries()) {
+        if (static_cast<int>(e.position) != site) {
+            add(e);
+        }
+    }
+    const std::uint32_t now = os::nowMs();
+    std::uint32_t next = now;
+    out.bursts = automatic ? listener.bursts(now, next) : services::roaming::Listening::Bursts::None;
+    out.burstInMs = static_cast<std::int32_t>(next - now) > 0 ? next - now : 0;
     sitesLock.unlock();
 }
 

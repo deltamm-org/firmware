@@ -246,10 +246,17 @@ struct RoamingView
     bool roaming = false; // a roaming channel is in use
     bool searching = false;
     int site = -1; // the repeater in use, -1 for none
-    services::roaming::Health health = services::roaming::Health::Quiet;
+    services::roaming::Health health = services::roaming::Health::NotHeard;
     std::uint8_t count = 0;
-    services::roaming::HeardList::Entry entries[services::roaming::HeardList::Capacity];
-    std::uint32_t receiveHz[services::roaming::HeardList::Capacity] = {};
+    // The repeater in use first, also when nothing was heard of it yet
+    // (no level, no age), then the others.
+    static constexpr std::size_t MaxEntries = services::roaming::HeardList::Capacity + 1;
+    services::roaming::HeardList::Entry entries[MaxEntries];
+    std::uint32_t receiveHz[MaxEntries] = {};
+    // Listening to the other repeaters: a burst now, the next one in
+    // burstInMs, or none planned.
+    services::roaming::Listening::Bursts bursts = services::roaming::Listening::Bursts::None;
+    std::uint32_t burstInMs = 0;
 };
 void roamingView(RoamingView &out);
 

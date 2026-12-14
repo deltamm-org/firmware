@@ -59,7 +59,7 @@ struct StandbyState
     /// 0 for none; its name, or empty).
     bool roaming = false;
     bool roamSearching = false;
-    bool roamLost = false;
+    bool roamNotHeard = false;
     std::uint32_t roamHz = 0;
     std::uint8_t roamColourCode = 0;
     int roamPosition = 0;
@@ -162,7 +162,7 @@ private:
     char m_title[TextBytes] = {};
     std::uint8_t m_ids[MaxItems] = {};
     char m_text[MaxItems][TextBytes] = {};
-    static constexpr std::size_t ValueBytes = 10;
+    static constexpr std::size_t ValueBytes = 12;
     char m_value[MaxItems][ValueBytes] = {};
     std::size_t m_count = 0;
     std::size_t m_cursor = 0;

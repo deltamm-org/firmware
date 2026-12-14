@@ -257,8 +257,8 @@ void StandbyScreen::drawMiddle(Display &d, const ChannelSelector &sel, const Sta
         lib::StaticString<16> slotNote;
         if (s.entry.empty() && c && s.roaming && s.roamSearching) {
             freq << "Searching";
-        } else if (s.entry.empty() && c && s.roaming && s.roamLost) {
-            freq << "No repeater";
+        } else if (s.entry.empty() && c && s.roaming && s.roamNotHeard) {
+            freq << "Not heard";
         } else if (s.entry.empty() && c) {
             freq << mhz(s.roaming && s.roamHz != 0 ? s.roamHz : c->receiveHz).view();
             if (c->digital()) {
@@ -376,6 +376,8 @@ lib::StaticString<48> bottomText(const ChannelSelector &sel, const StandbyState 
         // The repeater a roaming channel works through, counted from 1.
         if (s.roamSearching) {
             info << "Looking for a repeater";
+        } else if (s.roamNotHeard) {
+            info << "Not heard";
         } else if (s.roamPosition > 0) {
             info << "via " << (s.roamSite.empty() ? "repeater " : "") << s.roamPosition;
             if (!s.roamSite.empty()) {
