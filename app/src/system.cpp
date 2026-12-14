@@ -352,7 +352,7 @@ void systemMain(void *)
         }
 
         const int minutes = autoOffMinutes.load(std::memory_order_relaxed);
-        if (minutes > 0 && now - lastActivity.load(std::memory_order_relaxed) >= static_cast<os::Ticks>(minutes) * 60'000u) {
+        if (minutes > 0 && idleForMs() >= static_cast<os::Ticks>(minutes) * 60'000u) {
             softOff("auto power-off");
             return;
         }
@@ -392,7 +392,11 @@ void start(Platform &p)
 
 os::Ticks idleForMs()
 {
-    return os::nowMs() - lastActivity.load(std::memory_order_relaxed);
+    // The last activity first, then the time: read the other way round, an
+    // activity stored in between would make the difference wrap to nearly
+    // 50 days.
+    const os::Ticks last = lastActivity.load(std::memory_order_relaxed);
+    return os::nowMs() - last;
 }
 
 void noteActivity()
