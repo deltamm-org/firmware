@@ -45,6 +45,8 @@ struct ChannelSettings
     std::uint32_t ownId = 0;
     /// The receive group list in the codeplug, or NoGroupList.
     std::uint8_t groupList = NoGroupList;
+
+    bool operator==(const ChannelSettings &) const = default;
 };
 
 /// What a data burst carries (the slot type's data type).

@@ -599,6 +599,14 @@ bool home()
     return !away;
 }
 
+bool newZoneWaiting()
+{
+    sitesLock.lock();
+    const bool waiting = sitesChanged;
+    sitesLock.unlock();
+    return waiting;
+}
+
 void useChannel(const services::Channel &c, bool chosen)
 {
     takeNewZone();

@@ -91,7 +91,7 @@ TEST_CASE("a beep switches the amplifier on, waits for it, plays, then switches 
     CHECK(hw.events == std::vector<std::string>{"pin on", "amp on", "tone 800 L5", "stop", "stop", "pin off", "amp off"});
 }
 
-TEST_CASE("a beep cuts receive audio and gives it back, without a settle wait")
+TEST_CASE("a beep plays over receive audio, which goes on, without a settle wait")
 {
     FakeAudio hw;
     Speaker spk(hw);
@@ -100,16 +100,37 @@ TEST_CASE("a beep cuts receive audio and gives it back, without a settle wait")
     CHECK(hw.amplifier);
     hw.events.clear();
     spk.play(KeyBeep, 15, 0);
-    CHECK_FALSE(hw.route);
+    CHECK(hw.route);
     CHECK(hw.tone == 800);
     spk.update(80);
     spk.update(100);
+    CHECK_FALSE(spk.beeping());
     CHECK(hw.route);
     CHECK(hw.amplifier);
-    CHECK(hw.events == std::vector<std::string>{"pin on", "route off", "tone 800 L15", "stop", "stop", "pin off", "route on"});
+    CHECK(hw.events == std::vector<std::string>{"pin on", "tone 800 L15", "stop", "stop", "pin off"});
     spk.setReceiveAudio(false);
     CHECK_FALSE(hw.amplifier);
     CHECK_FALSE(hw.route);
+}
+
+TEST_CASE("receive audio coming or going during a beep switches only its route")
+{
+    FakeAudio hw;
+    Speaker spk(hw);
+    spk.play(KeyBeep, 5, 0);
+    spk.update(50);
+    CHECK(hw.tone == 800);
+    hw.events.clear();
+    spk.setReceiveAudio(true);
+    CHECK(hw.route);
+    spk.setReceiveAudio(false);
+    CHECK_FALSE(hw.route);
+    CHECK(hw.amplifier);
+    CHECK(hw.tone == 800);
+    CHECK(hw.events == std::vector<std::string>{"route on", "route off"});
+    spk.update(130);
+    spk.update(150);
+    CHECK_FALSE(hw.amplifier);
 }
 
 TEST_CASE("level 0 is silent, a new beep replaces the old one, steps and pitch changes follow")

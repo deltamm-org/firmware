@@ -4,6 +4,7 @@
 #include "radio.h"
 
 #include "audio.h"
+#include "channel_use.h"
 #include "gps.h"
 #include "radio_internal.h"
 #include "radio_logic.h"
@@ -146,6 +147,12 @@ std::uint16_t timeoutS = DefaultTimeoutS;
 bool receiveOnly = false;
 services::TransmitPermit transmitPermit = services::TransmitPermit::Always;
 bool transmitting = false;
+// The channel last taken in use and its squelch level; channelUsed is false
+// once a receive set-up was refused, or a console command has tuned or set
+// the receiver, or the transmit frequency, some other way.
+services::Channel usedChannel;
+std::uint8_t usedSquelch = 0;
+bool channelUsed = false;
 // FM transmit audio takes the transceiver's own microphone input; adding
 // the route through the baseband gives a delayed second copy.
 FmTransmitAudio::Route transmitAudio = FmTransmitAudio::Route::Direct;
@@ -266,6 +273,7 @@ void basebandAnalogReceive()
         const bool ok = b.setAnalog(fmChannel.wide) && b.setWorkMode(services::BasebandWorkMode::Receive) &&
             b.setCarrier(speakerOpen);
         if (!ok) {
+            channelUsed = false;
             logAnalogRefused();
         }
     });
@@ -371,6 +379,7 @@ bool gateOpen()
 void fmReceive()
 {
     if (system::calibration() == nullptr) {
+        channelUsed = false;
         logFm("receive refused: no calibration loaded");
         return;
     }
@@ -383,6 +392,7 @@ void fmReceive()
     const bool dcs = fmChannel.receiveTone.kind == services::Tone::Kind::Dcs;
     toneGate.setCounts(ToneOpenPolls, dcs ? DcsClosePolls : CtcssClosePolls);
     if (problem != nullptr) {
+        channelUsed = false;
         setSpeaker(false);
         logReceiveRefused(problem);
         return;
@@ -492,6 +502,7 @@ void dmrReceive()
     inbound.reset();
     burstColourCode = NoColourCode;
     if (system::calibration() == nullptr) {
+        channelUsed = false;
         logDmr("receive refused: no calibration loaded");
         return;
     }
@@ -499,11 +510,15 @@ void dmrReceive()
     saver.reset();
     carrierGate.reset();
     if (problem != nullptr) {
+        channelUsed = false;
         logReceiveRefused(problem);
         return;
     }
     bool ok = !HasBaseband;
     withBaseband([&ok](auto &b) { ok = b.setDigital(dmrSettings, fmChannel.receiveHz, dmrTransmitHz(), dmrRepeater); });
+    if (!ok) {
+        channelUsed = false;
+    }
     logDmrReceiving(ok);
 }
 
@@ -1066,6 +1081,31 @@ CallStart startDigitalTransmit(services::FmChannel channel)
     return CallStart::Started;
 }
 
+[[gnu::noinline]] void logReceiveKept()
+{
+    log::info("radio") << "channel set, receive unchanged";
+}
+
+// Takes channel @p c in use where it differs from the one in use only in
+// how it transmits: receive goes on untouched.
+void keepReceiving(const services::Channel &c, std::uint8_t squelch)
+{
+    if (c.analog()) {
+        fmChannel.transmitHz = c.transmitHz;
+        fmChannel.transmitTone = c.transmitTone;
+        transmitHz = c.transmitHz;
+        dmrSettings = c.dmr;
+    }
+    transmitTone = c.transmitTone;
+    powerLevel = c.power;
+    receiveOnly = c.receiveOnly;
+    transmitPermit = c.transmitPermit;
+    squelchLevel = squelch;
+    usedChannel = c;
+    usedSquelch = squelch;
+    logReceiveKept();
+}
+
 // The current channel as a call goes out on it.
 services::FmChannel callChannel()
 {
@@ -1425,6 +1465,16 @@ void applyChannel(const UseChannel &u)
         stopTransmit("channel change");
     }
     const services::Channel &c = u.channel;
+    // A transmission has ended above, and battery save has woken the
+    // receiver.
+    if (channelUsed && fm->receiving() && !roam::newZoneWaiting() &&
+        receivesAlike(usedChannel, usedSquelch, c, u.squelch)) {
+        keepReceiving(c, u.squelch);
+        return;
+    }
+    usedChannel = c;
+    usedSquelch = u.squelch;
+    channelUsed = true;
     const bool toneSquelch = services::opensOnTone(c.squelchMode) && c.analog();
     fmChannel = services::FmChannel{c.receiveHz, c.transmitHz, c.wide && c.analog(),
         toneSquelch ? c.receiveTone : services::Tone{}, c.analog() ? c.transmitTone : services::Tone{}, c.digital()};
@@ -1491,6 +1541,7 @@ void handle(Message &message)
                        });
                    },
                    [](const FmReceive &r) {
+                       channelUsed = false;
                        const services::Tone receiveTone = fmChannel.receiveTone;
                        fmChannel = services::FmChannel{r.receiveHz, r.receiveHz, r.wide, {}, {}, false};
                        dmrSettings = {};
@@ -1500,6 +1551,7 @@ void handle(Message &message)
                        receive();
                    },
                    [](const FmIdle &) {
+                       channelUsed = false;
                        endCall("left");
                        fm->idle();
                        setSpeaker(false);
@@ -1507,6 +1559,7 @@ void handle(Message &message)
                        log::info("fm") << "idle";
                    },
                    [](const FmSquelch &s) {
+                       channelUsed = false;
                        squelchLevel = s.level;
                        if (fm->receiving()) {
                            receive();
@@ -1529,6 +1582,7 @@ void handle(Message &message)
                    },
                    [](const Nudge &) {},
                    [](const FmTransmitFrequency &f) {
+                       channelUsed = false;
                        transmitHz = f.hz;
                        log::info("fm") << "transmit on "
                                        << (f.hz != 0 ? mhz(f.hz).view() : std::string_view("the receive frequency"))
@@ -1540,6 +1594,7 @@ void handle(Message &message)
                            log::info("fm") << "transmit " << toneText(transmitTone).view();
                            return;
                        }
+                       channelUsed = false;
                        fmChannel.receiveTone = t.tone;
                        log::info("fm") << "receive " << toneText(t.tone).view();
                        if (fm->receiving()) {
@@ -1559,6 +1614,7 @@ void handle(Message &message)
                        log::info("fm") << "transmit timeout " << timeoutS << " s";
                    },
                    [](const DmrReceive &r) {
+                       channelUsed = false;
                        fmChannel = services::FmChannel{r.receiveHz, r.receiveHz, false, {}, {}, true};
                        dmrSettings = {};
                        transmitPermit = services::TransmitPermit::Always;
