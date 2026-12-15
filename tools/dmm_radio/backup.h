@@ -12,6 +12,9 @@
 #include <QString>
 #include <QStringList>
 
+#include <functional>
+#include <optional>
+
 /// One memory range saved by a backup.
 struct BackupPart
 {
@@ -33,6 +36,9 @@ struct RadioLayout
 
 /// The layout for @p model, or nullptr when the model is not supported.
 const RadioLayout *layoutForModel(const QString &model);
+
+/// Every supported layout.
+QList<const RadioLayout *> knownLayouts();
 
 /// A finished backup in memory: data per part plus what the checks found.
 struct Backup
@@ -82,6 +88,35 @@ bool loadBackup(const QString &folder, Backup &backup, QString *error);
 /// when @p radioId is empty, for the only radio with backups there.
 /// Returns its folder, or an empty string with @p error set.
 QString findVerifiedBackup(const QString &root, const QString &radioId, QString *error);
+
+/// Reads @p length bytes from @p address as the radio's programming link
+/// shows them. False with @p error set when the read fails.
+using LinkRead = std::function<bool(quint32 address, quint32 length, QByteArray &out, QString *error)>;
+
+/// Reads the id a backup of the connected radio has (Backup::radioId())
+/// through @p read: the serial number, or the calibration when the radio
+/// has no readable serial number. Fails when the radio information does
+/// not name @p layout's model.
+std::optional<QString> readRadioId(const RadioLayout &layout, const LinkRead &read, QString *error);
+
+/// The radio ids with a backup folder under @p root.
+QStringList backedUpRadios(const QString &root);
+
+/// The backup that flashing needs, and for which radio.
+struct BackupChoice
+{
+    /// Newest verified full backup; empty when there is none, and error says why.
+    QString folder;
+    QString radioId;
+    QString error;
+};
+
+/// Finds the newest verified full backup of the connected radio. @p connectedId
+/// is the id read from the radio, empty when it could not be read;
+/// @p requestedId the one named by the user, if any. When both are set they
+/// must match. With neither, there is no backup to choose: the only radio
+/// with backups never stands in for a radio that is not known.
+BackupChoice findBackupForRadio(const QString &root, const QString &connectedId, const QString &requestedId);
 
 /// The default backup root in the user's data folder.
 QString defaultBackupRoot();

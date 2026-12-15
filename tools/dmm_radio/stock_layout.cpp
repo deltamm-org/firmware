@@ -32,4 +32,34 @@ QByteArray linkView(const QByteArray &image, quint32 imageBase, quint32 address,
     return out;
 }
 
+bool linkRead(const RawRead &raw, quint32 address, quint32 length, QByteArray &out, QString *error)
+{
+    out.clear();
+    for (quint32 at = address; at < address + length;) {
+        const quint32 block = at & ~(BlockBytes - 1);
+        const quint32 n = qMin(block + BlockBytes - at, address + length - at);
+        const quint32 markersAt = block + BlockBytes - 8;
+        QByteArray markers;
+        QByteArray piece;
+        if (!raw(markersAt, 8, markers, error)) {
+            return false;
+        }
+        if (markers.size() != 8) {
+            *error = QStringLiteral("short read at 0x%1").arg(markersAt, 8, 16, QLatin1Char('0'));
+            return false;
+        }
+        const quint32 source = blockValid(markers, markersAt, block) ? at : at + BlockBytes;
+        if (!raw(source, n, piece, error)) {
+            return false;
+        }
+        if (piece.size() != static_cast<qsizetype>(n)) {
+            *error = QStringLiteral("short read at 0x%1").arg(source, 8, 16, QLatin1Char('0'));
+            return false;
+        }
+        out += piece;
+        at += n;
+    }
+    return true;
+}
+
 } // namespace stock_layout

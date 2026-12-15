@@ -15,8 +15,11 @@ PTT and PF1 at power-on is a different start-up: the factory firmware asks
 
 ## Using `dmm-radio flash`
 
+Start the tool with the radio switched on normally (factory firmware or
+DeltaMM), then switch the radio to update mode while the tool waits:
+
 ```sh
-dmm-radio flash <file.CDD>
+dmm-radio flash --wait 600 <file.CDD>
 ```
 
 The `.spi` and `.CDI` files must sit next to the `.CDD` file with the same
@@ -26,22 +29,33 @@ files, to go back to the factory firmware.
 
 Before sending anything, the tool checks that:
 
-- a verified backup of the radio exists (the same setting as for
-  `prepare`, `dmm-radio config backup-before-flash`);
+- a verified full backup of the connected radio exists (the same
+  setting as for `prepare`, `dmm-radio config backup-before-flash`);
 - the `.spi` header names the D878UVII, the `.CDI` header loads the
   image, and both give the `.CDD` file's length;
 - the image starts with a stack pointer in RAM and a reset handler inside
   the image, and ends below the radio data;
 - the radio answers in update mode and reports the model `D878UV2`.
 
+In update mode the radio cannot tell which radio it is, so the tool
+reads that (the radio id, as in the backup folder name) before, while
+the radio still runs its firmware. On factory firmware this is a short
+programming session: the radio shows PC READ and restarts. The radio
+then switched to update mode must be the same one. Without `--wait`, the
+tool only reads and checks the radio and prints its id. For a radio
+already in update mode, give that id with `--radio <id>` (`dmm-radio
+list` shows the backed-up radios); when the radio can be read and
+`--radio` names another one, the tool refuses.
+
 With `--wait <seconds>`, the tool waits that long for a radio in update
 mode, so it can be started before or after the radio is switched on in
-it. A radio running its factory firmware has the same USB IDs as one in
-update mode (DeltaMM's ports also say `DeltaMM` as their serial number),
-so the tool asks each radio that appears, and one already connected,
-whether it is in update mode. One that does not answer is taken as
-switched on normally, and the tool waits for it to be switched off and
-back on in update mode.
+it; it finds the radio by itself, so `--port` does not go with it. A
+radio running its factory firmware has the same USB IDs as one in update
+mode (DeltaMM's ports also say `DeltaMM` as their serial number), so the
+tool asks each radio that appears, and one already connected, whether it
+is in update mode. One that does not answer is taken as switched on
+normally, and the tool waits for it to be switched off and back on in
+update mode.
 
 After the transfer ends, the radio starts the new firmware by itself, and
 the tool waits up to 15 s for DeltaMM to answer on USB and prints its
@@ -49,4 +63,5 @@ version.
 
 If the transfer stops, the tool names the address where it stopped. The
 boot loader is never written, so the radio stays in update mode: run
-`flash` again with the same files or with the factory ones.
+`flash` again with the same files or with the factory ones, and with
+`--radio <id>` (the tool prints the id to use).

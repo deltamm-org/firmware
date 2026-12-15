@@ -155,21 +155,24 @@ cmake --preset fw-d878uv2-release -DDMM_STOCK_FIRMWARE=/path/to/firmware.CDD \
 cmake --build --preset fw-d878uv2-release --target update-files
 ```
 
-Switch the radio on in update mode (red LED blinking) and send the files
-with `dmm-radio`:
+Start `dmm-radio flash` with the radio switched on normally: it reads
+which radio it is and checks that this radio has a verified backup. Then
+switch the radio off and on in update mode (red LED blinking) while the
+tool waits, up to ten minutes with `--wait 600`:
 
 ```sh
-dmm-radio flash build/fw-d878uv2-release/boards/anytone_d878uv2/package/DeltaMM_<version>.CDD
+dmm-radio flash --wait 600 build/fw-d878uv2-release/boards/anytone_d878uv2/package/DeltaMM_<version>.CDD
 ```
 
-With `--wait 600`, the tool waits up to ten minutes for the radio to be
-switched on in update mode. The radio starts the new firmware when the
+On a radio already in update mode, name it with `--radio <id>` (the
+backup folder's name). The radio starts the new firmware when the
 transfer ends.
 `docs/update-mode.md` describes update mode.
 
 The radio's boot loader stays as it is, so the factory firmware can be
-flashed back the same way at any time, `dmm-radio flash <factory .CDD>`
-included. Each release has a hardware checklist in `docs/hw-tests/`.
+flashed back the same way at any time, `dmm-radio flash --wait 600
+<factory .CDD>` included. Each release has a hardware checklist in
+`docs/hw-tests/`.
 
 ## Using the radio
 
