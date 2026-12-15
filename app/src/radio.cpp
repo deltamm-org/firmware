@@ -7,6 +7,7 @@
 #include "gps.h"
 #include "radio_internal.h"
 #include "radio_logic.h"
+#include "received_call.h"
 #include "roaming.h"
 #include "system.h"
 #include "ui.h"
@@ -85,14 +86,11 @@ services::SquelchGate toneGate(ToneOpenPolls, CtcssClosePolls);
 bool speakerOpen = false;
 
 // DMR receive: the channel's settings, whether it works through a
-// repeater, and the call being heard.
+// repeater, and the call being heard, held through a short gap in its
+// bursts.
 services::dmr::ChannelSettings dmrSettings;
 bool dmrRepeater = false;
-bool inCall = false;
-os::Ticks callStarted = 0;
-// Who the call heard is from and to.
-std::uint32_t callSource = 0;
-std::uint32_t callDestination = 0;
+ReceivedCall call;
 bool timingFound = false;
 // DMR transmit for the session: a target and own ID override the
 // channel's when set.
@@ -450,17 +448,31 @@ void endCall(const char *why)
 {
     // The gap between overs counts from the call's end, also when it ends
     // without a terminator; a call for others leaves none.
-    if (inCall) {
+    if (call.active()) {
         roam::callHeard();
     }
     callIgnored = false;
-    if (!inCall) {
+    if (!call.active()) {
         return;
     }
-    inCall = false;
+    logCallEnd(why, call.lengthMs(os::nowMs()));
+    call.end();
     ui::post(ui::DmrCall{false, false, 0, 0});
-    logCallEnd(why, os::nowMs() - callStarted);
     setSpeaker(false);
+}
+
+[[gnu::noinline]] void logCallGap(const char *what, os::Ticks ms)
+{
+    log::info("dmr") << "call " << what << ms / 100 / 10 << "." << ms / 100 % 10 << " s";
+}
+
+// The call's signal is gone: the call is held, still in progress, the
+// speaker left open for its bursts to come back.
+void holdCall()
+{
+    if (call.lost(os::nowMs())) {
+        logCallGap("signal lost, held for ", ReceivedCall::HoldMs);
+    }
 }
 
 // The DMR channel's transmit frequency: its own, else the receive one.
@@ -495,12 +507,14 @@ void dmrReceive()
     logDmrReceiving(ok);
 }
 
-// Receive on the current channel, FM or DMR.
+// Receive on the current channel, FM or DMR. A DMR call, held or not,
+// ends on leaving DMR.
 void receive()
 {
     if (fmChannel.digital) {
         dmrReceive();
     } else {
+        endCall("left");
         fmReceive();
     }
 }
@@ -560,7 +574,7 @@ void onDmrEvent(const services::dmr::Event &e)
         }
         if (!e.voice && e.type == DataType::TerminatorWithLc) {
             // The hang time after a call for us is kept for our reply.
-            if (inCall) {
+            if (call.active()) {
                 inbound.ourCallEnded(logic::replyTo(*lc));
             }
             endCall("ended");
@@ -572,36 +586,41 @@ void onDmrEvent(const services::dmr::Event &e)
         }
         // Overs can follow each other without a terminator heard between
         // them: a new caller or target is a new call.
-        if (inCall && (lc->source != callSource || lc->destination != callDestination)) {
+        if (call.active() && !call.same(lc->source, lc->destination)) {
             endCall("ended");
         }
-        if (!inCall && !forUs(*lc)) {
+        // A burst of the call in progress carries it on and ends a hold.
+        if (call.active()) {
+            const os::Ticks gap = call.heldMs(os::nowMs());
+            if (call.heard()) {
+                logCallGap("back after being held for ", gap);
+            }
+            break;
+        }
+        if (!forUs(*lc)) {
             if (!callIgnored) {
                 callIgnored = true;
                 log::info("dmr") << "call from " << lc->source << " to " << lc->destination << ": not for us";
             }
             break;
         }
-        if (!inCall) {
-            inCall = true;
-            callStarted = os::nowMs();
-            callSource = lc->source;
-            callDestination = lc->destination;
-            log::info("dmr") << (lc->groupCall() ? "group call" : lc->privateCall() ? "private call"
-                                                                                    : "call")
-                             << " from "
-                             << lc->source << " to " << lc->destination << ", colour code " << e.colourCode
-                             << (lc->emergency() ? ", emergency" : "");
-            ui::post(ui::DmrCall{true, lc->groupCall(), lc->source, lc->destination});
-            setSpeaker(true);
-        }
+        call.start(lc->source, lc->destination, os::nowMs());
+        log::info("dmr") << (lc->groupCall() ? "group call" : lc->privateCall() ? "private call"
+                                                                                : "call")
+                         << " from "
+                         << lc->source << " to " << lc->destination << ", colour code " << e.colourCode
+                         << (lc->emergency() ? ", emergency" : "");
+        ui::post(ui::DmrCall{true, lc->groupCall(), lc->source, lc->destination});
+        setSpeaker(true);
         break;
     }
     case Kind::SyncLost: {
         // Through a repeater a call is on the channel's slot. Direct, the
         // call's slot is not known: the call is left to its terminator and
-        // the carrier.
-        if (inCall && !dmrRepeater) {
+        // the carrier. A held call's slot is searched for again like a slot
+        // without a call.
+        const bool callHeard = call.active() && !call.held();
+        if (callHeard && !dmrRepeater) {
             break;
         }
         const bool ownSlot = !dmrRepeater || e.slot == dmrSettings.slot;
@@ -611,8 +630,8 @@ void onDmrEvent(const services::dmr::Event &e)
             timingSeen = false;
             inbound.reset();
         }
-        if (inCall && ownSlot) {
-            endCall("lost");
+        if (callHeard && ownSlot) {
+            holdCall();
             break;
         }
         // A slot without a call: its timing is searched for again.
@@ -637,7 +656,10 @@ void onDmrEvent(const services::dmr::Event &e)
             timingSeen = false;
             inbound.reset();
             burstColourCode = NoColourCode;
-            endCall("lost");
+            // A call for others is over with the carrier; one for us is
+            // held.
+            callIgnored = false;
+            holdCall();
         }
         break;
     case Kind::AllSent:
@@ -717,7 +739,10 @@ void pollDmr()
             onDmrEvent(e);
         }
     });
-    if (inCall) {
+    if (call.expired(os::nowMs())) {
+        endCall("lost");
+    }
+    if (call.active()) {
         power::activity();
     }
 }
@@ -861,7 +886,7 @@ bool searchInterrupted()
 
 bool canRoam()
 {
-    return !transmitting && !inCall && deferredCount == 0 && !pttKey.changed() && !channelAsked.waiting() &&
+    return !transmitting && !call.active() && deferredCount == 0 && !pttKey.changed() && !channelAsked.waiting() &&
         fm->receiving();
 }
 
@@ -909,7 +934,7 @@ enum class CallStart : std::uint8_t
 logic::ChannelUse dmrChannelUse()
 {
     logic::ChannelUse use;
-    use.inUse = inCall || callIgnored ||
+    use.inUse = call.active() || callIgnored ||
         (dmrRepeater ? inbound.inUse(services::dmr::FullLc::voiceCall(callTarget(), 0)) : carrierHeard);
     if (burstColourCode != NoColourCode) {
         use.match = burstColourCode == dmrSettings.colourCode ? logic::ChannelUse::Match::Same
@@ -923,7 +948,7 @@ logic::ChannelUse dmrChannelUse()
 CallStart refusedBusy(const char *why)
 {
     logDmrRefused(why, "Channel busy");
-    setSpeaker(inCall);
+    setSpeaker(call.active());
     return CallStart::Refused;
 }
 
@@ -1475,6 +1500,7 @@ void handle(Message &message)
                        receive();
                    },
                    [](const FmIdle &) {
+                       endCall("left");
                        fm->idle();
                        setSpeaker(false);
                        withBaseband([](auto &b) { b.setWorkMode(services::BasebandWorkMode::Idle); });
@@ -1645,7 +1671,7 @@ void radioMain(void *)
         }
         // Roaming holds back for a call for this radio and for its own
         // transmission, not for a call for others.
-        if (inCall || transmitting) {
+        if (call.active() || transmitting) {
             roam::callHeard();
         } else if (callIgnored) {
             roam::otherCall();
