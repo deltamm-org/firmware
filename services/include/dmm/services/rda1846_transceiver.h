@@ -89,7 +89,8 @@ public:
     bool transmitting() const { return m_chip.mode() == drivers::radio::Rda1846::Mode::Transmit; }
     FmReceiveStatus status();
     /// While receiving, at most every 100 ms and not within 100 ms of
-    /// tuning: checks the synthesizer is locked, and locks it again if not.
+    /// tuning (50 ms of a wake from sleep): checks the synthesizer is
+    /// locked, and locks it again if not.
     void keepLocked();
     void logStatus(std::string_view what);
     /// Also logs the chip's pin register, as a debug line.
