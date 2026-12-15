@@ -44,8 +44,8 @@ protected:
     ~AudioHardware() = default;
 };
 
-/// Who gets the speaker. A beep plays over everything and cuts receive
-/// audio while it lasts; the amplifier is off when nobody needs it.
+/// Who gets the speaker. A beep plays over receive audio, which goes on
+/// under it; the amplifier is off when nobody needs it.
 /// Driven by one task: play() and setReceiveAudio() change the wish,
 /// update() moves time on.
 class Speaker

@@ -26,6 +26,8 @@ int inUse();
 /// Tuned to the channel's own frequency, or the repeater in use's: not
 /// away on a search or a check.
 bool home();
+/// A new roaming zone was given and waits for the next channel set-up.
+bool newZoneWaiting();
 /// A channel is set; @p chosen: the user chose it, not only changed its
 /// settings. A chosen channel starts on its own repeater, unless a roaming
 /// channel names the same repeater as the roaming channel set before it:
