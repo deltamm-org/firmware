@@ -219,6 +219,113 @@ TEST_CASE("flashing needs a verified full backup of the radio")
     CHECK(error.contains("--radio"));
 }
 
+TEST_CASE("the id read from a running radio is the one its backup has")
+{
+    FakeRadio radio;
+    setUpRadio(radio);
+    Backup backup;
+    QString error;
+    REQUIRE(runBackup(radio, true, backup, &error));
+    const RadioLayout *layout = layoutForModel("D878UV2");
+    REQUIRE(layout != nullptr);
+
+    CpsClient client(radio);
+    const LinkRead overLink = [&](quint32 address, quint32 length, QByteArray &out, QString *e) {
+        return client.read(address, length, out, e);
+    };
+    const int readsBefore = radio.readRequests;
+    auto id = readRadioId(*layout, overLink, &error);
+    REQUIRE(id.has_value());
+    CHECK(*id == backup.radioId());
+    CHECK(radio.readRequests - readsBefore == 4); // the serial number is enough
+
+    // Raw storage, as a radio running DeltaMM gives it: the same id.
+    const stock_layout::RawRead raw = [&](quint32 address, quint32 length, QByteArray &out, QString *) {
+        out.clear();
+        for (quint32 i = 0; i < length; ++i) {
+            out.append(radio.byteAt(address + i));
+        }
+        return true;
+    };
+    const LinkRead fromStorage = [&](quint32 address, quint32 length, QByteArray &out, QString *e) {
+        return stock_layout::linkRead(raw, address, length, out, e);
+    };
+    id = readRadioId(*layout, fromStorage, &error);
+    REQUIRE(id.has_value());
+    CHECK(*id == backup.radioId());
+
+    // No serial number: the calibration names the radio, from the valid copy.
+    radio.setBytes(InfoA + 0x30, QByteArray(16, ' '));
+    radio.markBlock(CalA, false);
+    radio.markBlock(CalB, true);
+    Backup noSerial;
+    REQUIRE(runBackup(radio, true, noSerial, &error));
+    REQUIRE(noSerial.serial().isEmpty());
+    REQUIRE(noSerial.radioId() != backup.radioId());
+    id = readRadioId(*layout, overLink, &error);
+    REQUIRE(id.has_value());
+    CHECK(*id == noSerial.radioId());
+    id = readRadioId(*layout, fromStorage, &error);
+    REQUIRE(id.has_value());
+    CHECK(*id == noSerial.radioId());
+
+    radio.setBytes(InfoA + 0x10, "D868UVE");
+    CHECK_FALSE(readRadioId(*layout, overLink, &error).has_value());
+    CHECK(error.contains("model"));
+}
+
+TEST_CASE("flashing needs a backup of the connected radio, not of another one")
+{
+    FakeRadio first;
+    setUpRadio(first);
+    FakeRadio second;
+    setUpRadio(second);
+    second.setBytes(InfoA + 0x30, "FEDCBA9876543210");
+    Backup backup;
+    Backup other;
+    QString error;
+    REQUIRE(runBackup(first, false, backup, &error));
+    REQUIRE(runBackup(second, true, other, &error));
+    const QString firstId = backup.radioId();
+    const QString secondId = other.radioId();
+    REQUIRE(firstId != secondId);
+
+    QTemporaryDir root;
+    const QString folder = saveBackup(backup, root.path(), &error);
+    REQUIRE_FALSE(folder.isEmpty());
+
+    // The connected radio decides; the only backup of another radio does not count.
+    BackupChoice choice = findBackupForRadio(root.path(), secondId, {});
+    CHECK(choice.folder.isEmpty());
+    CHECK(choice.error.contains(secondId));
+    choice = findBackupForRadio(root.path(), firstId, {});
+    CHECK(choice.folder == folder);
+    CHECK(choice.radioId == firstId);
+
+    // A radio that cannot tell (update mode): only --radio names it.
+    choice = findBackupForRadio(root.path(), {}, {});
+    CHECK(choice.folder.isEmpty());
+    CHECK(choice.error.contains("not known"));
+    choice = findBackupForRadio(root.path(), {}, firstId);
+    CHECK(choice.folder == folder);
+    choice = findBackupForRadio(root.path(), {}, secondId);
+    CHECK(choice.folder.isEmpty());
+
+    // --radio and the connected radio must agree.
+    choice = findBackupForRadio(root.path(), secondId, firstId);
+    CHECK(choice.folder.isEmpty());
+    CHECK(choice.error.contains("--radio"));
+    CHECK(findBackupForRadio(root.path(), firstId, firstId).folder == folder);
+
+    // A quick backup of the second radio is not enough for it.
+    REQUIRE_FALSE(saveBackup(other, root.path(), &error).isEmpty());
+    choice = findBackupForRadio(root.path(), secondId, {});
+    CHECK(choice.folder.isEmpty());
+    CHECK(choice.error.contains("no verified full backup"));
+    CHECK(findBackupForRadio(root.path(), firstId, {}).folder == folder);
+    CHECK(backedUpRadios(root.path()).size() == 2);
+}
+
 TEST_CASE("a raw read of the system area reproduces every part of a backup")
 {
     // What check-backup relies on: the link's view, rebuilt from raw

@@ -25,6 +25,7 @@
 #include <QTextStream>
 #include <QThread>
 
+#include <algorithm>
 #include <utility>
 
 namespace {
@@ -232,11 +233,23 @@ QString sibling(const QString &cdd, const QString &suffix)
     return info.dir().filePath(info.completeBaseName() + suffix);
 }
 
-// True when a verified backup exists or the check is turned off.
-bool backupCheckPasses(const QString &radioId, const QString &root)
+// True when the backup check is on; says so when it is off.
+bool backupCheckOn()
 {
     if (!settings().value(QStringLiteral("backupBeforeFlash"), true).toBool()) {
         out() << "Backup check turned off (dmm-radio config backup-before-flash off)." << Qt::endl;
+        return false;
+    }
+    return true;
+}
+
+// True when a verified full backup exists (of the radio named with --radio,
+// or of the only radio with backups) or the check is turned off. The update
+// files are the same for every radio, so no radio is read here: flash
+// checks the radio it sends them to.
+bool backupCheckPasses(const QString &radioId, const QString &root)
+{
+    if (!backupCheckOn()) {
         return true;
     }
     QString error;
@@ -255,6 +268,179 @@ bool readUpdateFiles(const QString &cddPath, UpdateFiles &files)
 {
     return readFile(cddPath, files.image) && readFile(sibling(cddPath, QStringLiteral(".spi")), files.spi) &&
         readFile(sibling(cddPath, QStringLiteral(".CDI")), files.cdi);
+}
+
+// Opens the DeltaMM data port: @p requested, or the one port of a radio
+// running DeltaMM that answers the data protocol. On failure, says why on
+// the console, or in @p problem when given.
+bool openDeltaMm(const QString &requested, SerialTransport &transport, QString &portName, QString *problem = nullptr)
+{
+    QString error;
+    if (!requested.isEmpty()) {
+        portName = requested;
+        if (!transport.open(requested, &error)) {
+            if (problem != nullptr) {
+                *problem = QStringLiteral("cannot open %1: %2").arg(requested, error);
+            } else {
+                err() << "Cannot open " << requested << ": " << error << Qt::endl;
+            }
+            return false;
+        }
+        return true;
+    }
+    const auto ports = SerialTransport::findDeltaMmPorts();
+    for (const QSerialPortInfo &info : ports) {
+        if (!transport.open(info.portName(), &error)) {
+            continue;
+        }
+        DeltaMmClient client(transport);
+        if (client.info(&error, 400)) {
+            portName = info.portName();
+            return true;
+        }
+        // The log port's console: end the line the probe left behind.
+        transport.write(QByteArray("\n"));
+        transport.close();
+    }
+    if (problem != nullptr) {
+        *problem = ports.isEmpty() ? QStringLiteral("no radio running DeltaMM was found") : QStringLiteral("no DeltaMM data port answered");
+    } else {
+        err() << (ports.isEmpty() ? "No radio running DeltaMM found." : "No DeltaMM data port answered.")
+              << " Name the port with --port." << Qt::endl;
+    }
+    return false;
+}
+
+// The radio found on the port and, when it runs its firmware, which radio
+// it is.
+struct ConnectedRadio
+{
+    QString port;
+    /// Empty when it could not be read; note then says why.
+    QString radioId;
+    QString note;
+};
+
+// Reads which radio is connected while it runs its factory firmware or
+// DeltaMM. In update mode the radio cannot tell, and leaves radioId empty.
+ConnectedRadio identifyConnectedRadio(const QString &portRequest)
+{
+    ConnectedRadio radio;
+    QString factoryPort;
+    QString deltaMmPort;
+    bool deltaMm = false;
+    const auto deltaMmPorts = SerialTransport::findDeltaMmPorts();
+    if (!portRequest.isEmpty()) {
+        deltaMm = std::any_of(deltaMmPorts.cbegin(), deltaMmPorts.cend(), [&](const QSerialPortInfo &i) { return i.portName() == portRequest; });
+        (deltaMm ? deltaMmPort : factoryPort) = portRequest;
+    } else {
+        const auto radios = SerialTransport::findRadios();
+        if (radios.size() + (deltaMmPorts.isEmpty() ? 0 : 1) > 1) {
+            radio.note = QStringLiteral("several radios are connected");
+            return radio;
+        }
+        if (radios.size() == 1) {
+            factoryPort = radios.constFirst().portName();
+        }
+        deltaMm = !deltaMmPorts.isEmpty();
+    }
+
+    QString error;
+    SerialTransport transport;
+    if (deltaMm) {
+        if (!openDeltaMm(deltaMmPort, transport, radio.port, &radio.note)) {
+            return radio;
+        }
+        DeltaMmClient client(transport);
+        const LinkRead read = [&](quint32 address, quint32 length, QByteArray &data, QString *readError) {
+            const stock_layout::RawRead raw = [&](quint32 at, quint32 n, QByteArray &bytes, QString *rawError) {
+                DeltaMmClient::ReadReport report;
+                if (!client.read(at, n, false, bytes, report, rawError)) {
+                    return false;
+                }
+                if (!report.badChunks.isEmpty()) {
+                    *rawError = QStringLiteral("the radio could not read 0x%1").arg(report.badChunks.constFirst(), 8, 16, QLatin1Char('0'));
+                    return false;
+                }
+                return true;
+            };
+            return stock_layout::linkRead(raw, address, length, data, readError);
+        };
+        for (const RadioLayout *layout : knownLayouts()) {
+            if (const auto id = readRadioId(*layout, read, &error)) {
+                radio.radioId = *id;
+                return radio;
+            }
+        }
+        radio.note = QStringLiteral("cannot read which radio it is: %1").arg(error);
+        return radio;
+    }
+    if (factoryPort.isEmpty()) {
+        radio.note = QStringLiteral("no radio is connected");
+        return radio;
+    }
+
+    radio.port = factoryPort;
+    if (!transport.open(factoryPort, &error)) {
+        radio.note = QStringLiteral("cannot open %1: %2").arg(factoryPort, error);
+        return radio;
+    }
+    // A radio in update mode ignores everything before the start of an update.
+    CpsClient client(transport);
+    if (!client.enterProgramMode(&error)) {
+        radio.note = QStringLiteral("the radio on %1 does not answer as running its factory firmware (in update mode it cannot tell which radio it is)").arg(factoryPort);
+        return radio;
+    }
+    out() << "Reading which radio is on " << factoryPort << ". The radio shows PC READ and restarts." << Qt::endl;
+    const auto identity = client.identify(&error);
+    const RadioLayout *layout = identity ? layoutForModel(identity->model) : nullptr;
+    if (identity && layout == nullptr) {
+        error = QStringLiteral("unsupported radio model %1").arg(identity->model);
+    }
+    const auto id = layout ? readRadioId(*layout, [&](quint32 address, quint32 length, QByteArray &data, QString *readError) { return client.read(address, length, data, readError); }, &error) : std::nullopt;
+    QString endError;
+    if (!client.leaveProgramMode(&endError)) {
+        err() << "Note: " << endError << ". Switch the radio off and on if it stays on the PC screen." << Qt::endl;
+    }
+    if (id) {
+        radio.radioId = *id;
+    } else {
+        radio.note = QStringLiteral("cannot read which radio it is: %1").arg(error);
+    }
+    return radio;
+}
+
+// The id of @p radio when a verified full backup of it exists, else an empty
+// string. The id comes from the radio itself or, when it cannot tell, from
+// @p requestedId (--radio); when both are known they must match.
+QString radioWithBackup(const ConnectedRadio &radio, const QString &requestedId, const QString &root)
+{
+    const BackupChoice choice = findBackupForRadio(root, radio.radioId, requestedId);
+    if (choice.folder.isEmpty()) {
+        err() << "Refused: " << choice.error << "." << Qt::endl;
+        const QStringList radios = backedUpRadios(root);
+        if (!radio.radioId.isEmpty() && !requestedId.isEmpty() && radio.radioId != requestedId) {
+            err() << "Connect the radio named with --radio, or leave --radio out." << Qt::endl;
+        } else if (choice.radioId.isEmpty()) {
+            err() << "Only a radio with a verified backup of its own is flashed, and " << radio.note << "." << Qt::endl
+                  << "Switch the radio on normally (factory firmware or DeltaMM) so that dmm-radio can read which radio it is, run "
+                     "flash with --wait <seconds>, and switch the radio to update mode while it waits."
+                  << Qt::endl
+                  << "Or name the radio with --radio <id>"
+                  << (radios.isEmpty() ? QStringLiteral(" once it has a backup") : QStringLiteral(" (backed up: %1)").arg(radios.join(QStringLiteral(", "))))
+                  << "; 'dmm-radio backup' prints a radio's id." << Qt::endl;
+        } else {
+            err() << "Run 'dmm-radio backup' with the radio still on factory firmware first." << Qt::endl;
+        }
+        return {};
+    }
+    if (!radio.radioId.isEmpty()) {
+        out() << "Radio id: " << choice.radioId << ", read from the radio on " << radio.port << Qt::endl;
+    } else {
+        out() << "Radio id: " << choice.radioId << ", named with --radio (" << radio.note << ")" << Qt::endl;
+    }
+    out() << "Backup:   " << QDir::toNativeSeparators(choice.folder) << " (verified)" << Qt::endl;
+    return choice.radioId;
 }
 
 int commandPrepare(const QStringList &args, const QString &radioId, const QString &root, const QString &name)
@@ -303,38 +489,6 @@ int commandPrepare(const QStringList &args, const QString &radioId, const QStrin
           << QCryptographicHash::hash(image, QCryptographicHash::Sha256).toHex() << Qt::endl;
     out() << "Written:  " << QDir::toNativeSeparators(base) << ".CDD, .spi, .CDI" << Qt::endl;
     return 0;
-}
-
-// Opens the DeltaMM data port: @p requested, or the one port of a radio
-// running DeltaMM that answers the data protocol.
-bool openDeltaMm(const QString &requested, SerialTransport &transport, QString &portName)
-{
-    QString error;
-    if (!requested.isEmpty()) {
-        portName = requested;
-        if (!transport.open(requested, &error)) {
-            err() << "Cannot open " << requested << ": " << error << Qt::endl;
-            return false;
-        }
-        return true;
-    }
-    const auto ports = SerialTransport::findDeltaMmPorts();
-    for (const QSerialPortInfo &info : ports) {
-        if (!transport.open(info.portName(), &error)) {
-            continue;
-        }
-        DeltaMmClient client(transport);
-        if (client.info(&error, 400)) {
-            portName = info.portName();
-            return true;
-        }
-        // The log port's console: end the line the probe left behind.
-        transport.write(QByteArray("\n"));
-        transport.close();
-    }
-    err() << (ports.isEmpty() ? "No radio running DeltaMM found." : "No DeltaMM data port answered.")
-          << " Name the port with --port." << Qt::endl;
-    return false;
 }
 
 void printProgress(qint64 done, qint64 total)
@@ -572,21 +726,25 @@ bool startUpdate(const QString &port, SerialTransport &transport, UpdateClient &
 // it; returns its port, or an empty string. A radio running its factory
 // firmware has the same USB IDs as one in update mode, so a radio counts
 // only once it answers the start of an update. One that does not is taken
-// as switched on normally, and the wait goes on until it has been off.
+// as switched on normally, and the wait goes on until it has been off or
+// comes back on another port (it restarted while the tool asked it).
 QString waitAndStartUpdate(int seconds, SerialTransport &transport, UpdateClient &client)
 {
     out() << "Waiting up to " << seconds << " s for the radio in update mode. " << UpdateModeHint << Qt::endl;
     bool ask = true;
     bool told = false;
+    QString notAnswering;
     QDeadlineTimer deadline{std::chrono::seconds(seconds)};
     while (!deadline.hasExpired()) {
         const auto radios = SerialTransport::findRadios();
-        if (radios.isEmpty()) {
+        if (radios.isEmpty() || (radios.size() == 1 && radios.constFirst().portName() != notAnswering)) {
             ask = true;
-        } else if (ask && radios.size() > 1) {
-            err() << "Several radios found; choose one with --port." << Qt::endl;
+        }
+        if (ask && radios.size() > 1) {
+            err() << "Several radios found; connect only the one to flash." << Qt::endl;
             return {};
-        } else if (ask) {
+        }
+        if (ask && radios.size() == 1) {
             ask = false;
             const QString port = radios.constFirst().portName();
             QString error;
@@ -594,6 +752,7 @@ QString waitAndStartUpdate(int seconds, SerialTransport &transport, UpdateClient
                 return port;
             }
             transport.close();
+            notAnswering = port;
             if (!told) {
                 out() << "No answer on " << port << ": the radio is not in update mode. " << UpdateModeHint
                       << Qt::endl;
@@ -614,8 +773,10 @@ int commandFlash(const QStringList &args, const QString &portRequest, const QStr
         err() << "Usage: dmm-radio flash <.CDD file> (with its .spi and .CDI next to it)" << Qt::endl;
         return 2;
     }
-    if (!backupCheckPasses(radioId, root)) {
-        return 1;
+    // The port can change while the radio restarts in update mode.
+    if (waitSeconds > 0 && !portRequest.isEmpty()) {
+        err() << "Use either --wait or --port: with --wait the tool finds the radio by itself." << Qt::endl;
+        return 2;
     }
     UpdateFiles files;
     if (!readUpdateFiles(args.at(0), files)) {
@@ -630,7 +791,26 @@ int commandFlash(const QStringList &args, const QString &portRequest, const QStr
         return 2;
     }
 
-    const bool wait = waitSeconds > 0 && portRequest.isEmpty();
+    const bool wait = waitSeconds > 0;
+    QString id;
+    if (backupCheckOn()) {
+        // Read while the radio still runs its firmware: in update mode it
+        // cannot tell which radio it is.
+        const ConnectedRadio radio = identifyConnectedRadio(portRequest);
+        id = radioWithBackup(radio, radioId, root);
+        if (id.isEmpty()) {
+            return 1;
+        }
+        if (!radio.radioId.isEmpty() && !wait) {
+            err() << "The radio is not in update mode. " << UpdateModeHint << Qt::endl
+                  << "Then run flash again with --radio " << id
+                  << ", or start flash with --wait <seconds> and switch the radio to update mode while it waits." << Qt::endl;
+            return 2;
+        }
+        if (!radio.radioId.isEmpty()) {
+            out() << "Switch this same radio to update mode: only its backup was checked." << Qt::endl;
+        }
+    }
     if (!wait && portRequest.isEmpty() && SerialTransport::findRadios().isEmpty() && !SerialTransport::findDeltaMmPorts().isEmpty()) {
         err() << "The radio is running DeltaMM. " << UpdateModeHint << Qt::endl;
         return 2;
@@ -663,7 +843,9 @@ int commandFlash(const QStringList &args, const QString &portRequest, const QStr
     if (!client.write(ImageLoadAddress, files.image, &error, printProgress) || !client.finish(&error)) {
         err() << Qt::endl
               << "Error: " << error << "." << Qt::endl
-              << "The radio stays in update mode: run flash again, with these files or the factory ones." << Qt::endl;
+              << "The radio stays in update mode: run flash again"
+              << (id.isEmpty() ? QString() : QStringLiteral(" with --radio %1").arg(id)) << ", with these files or the factory ones."
+              << Qt::endl;
         return 2;
     }
     out() << "Done. The radio starts the new firmware." << Qt::endl;
@@ -690,7 +872,9 @@ int main(int argc, char *argv[])
         "On a radio in update mode (red LED blinking):\n"
         "  flash <.CDD file> [--wait <s>]\n"
         "                        send a firmware set (.CDD, .spi, .CDI); --wait\n"
-        "                        waits for the radio to enter update mode\n"
+        "                        waits for the radio to enter update mode, so it\n"
+        "                        can be started on a radio running its firmware\n"
+        "                        and read which radio it is (else: --radio <id>)\n"
         "On a radio running DeltaMM:\n"
         "  info                  version and storage\n"
         "  dump <addr> <len> <file> [--physical]\n"
@@ -702,7 +886,10 @@ int main(int argc, char *argv[])
     const QCommandLineOption portOption(QStringLiteral("port"), QStringLiteral("Serial port of the radio."), QStringLiteral("name"));
     const QCommandLineOption quickOption(QStringLiteral("quick"), QStringLiteral("Back up calibration and radio info only (seconds instead of minutes)."));
     const QCommandLineOption dirOption(QStringLiteral("dir"), QStringLiteral("Backup folder (default: the user data folder)."), QStringLiteral("path"));
-    const QCommandLineOption radioOption(QStringLiteral("radio"), QStringLiteral("Radio id (backup folder name) for prepare and flash."), QStringLiteral("id"));
+    const QCommandLineOption radioOption(QStringLiteral("radio"),
+        QStringLiteral("Radio id (backup folder name): for flash when the radio cannot be read (in update mode), for prepare when "
+                       "several radios have backups."),
+        QStringLiteral("id"));
     const QCommandLineOption physicalOption(QStringLiteral("physical"), QStringLiteral("dump: skip the bad-block remapping."));
     const QCommandLineOption nameOption(QStringLiteral("name"),
         QStringLiteral("prepare: file name without extension (default: DeltaMM_ and this tool's version)."), QStringLiteral("base"));

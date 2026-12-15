@@ -76,22 +76,63 @@ const RadioLayout *layoutForModel(const QString &model)
     return nullptr;
 }
 
-QString Backup::serial() const
+namespace {
+
+QString serialFromRadioInfo(const QByteArray &radioInfo)
 {
-    const QByteArray info = data.value(QStringLiteral("radio-info"));
-    if (info.size() < InfoSerialOffset + InfoSerialLength) {
+    if (radioInfo.size() < InfoSerialOffset + InfoSerialLength) {
         return {};
     }
-    const QString text = QString::fromLatin1(info.mid(InfoSerialOffset, InfoSerialLength));
+    const QString text = QString::fromLatin1(radioInfo.mid(InfoSerialOffset, InfoSerialLength));
     static const QRegularExpression valid(QStringLiteral("^[0-9A-Z]{16}$"));
     return valid.match(text).hasMatch() ? text : QString();
 }
 
+QString radioIdFrom(const QString &serial, const QByteArray &calibration)
+{
+    return sha256Hex(serial.isEmpty() ? calibration : serial.toLatin1()).left(12);
+}
+
+} // namespace
+
+QString Backup::serial() const
+{
+    return serialFromRadioInfo(data.value(QStringLiteral("radio-info")));
+}
+
 QString Backup::radioId() const
 {
-    const QString s = serial();
-    const QByteArray source = s.isEmpty() ? data.value(QStringLiteral("calibration")) : s.toLatin1();
-    return sha256Hex(source).left(12);
+    return radioIdFrom(serial(), data.value(QStringLiteral("calibration")));
+}
+
+QList<const RadioLayout *> knownLayouts()
+{
+    return {&D878Uv2Layout};
+}
+
+std::optional<QString> readRadioId(const RadioLayout &layout, const LinkRead &read, QString *error)
+{
+    const BackupPart *info = findPart(layout, QStringLiteral("radio-info"));
+    const BackupPart *cal = findPart(layout, QStringLiteral("calibration"));
+    if (info == nullptr || cal == nullptr) {
+        *error = QStringLiteral("no radio id is known for the model %1").arg(layout.model);
+        return std::nullopt;
+    }
+    // The model and the serial number sit in the first rows of the page.
+    QByteArray head;
+    if (!read(info->address, static_cast<quint32>(InfoSerialOffset + InfoSerialLength), head, error)) {
+        return std::nullopt;
+    }
+    if (head.mid(InfoModelOffset, layout.model.size()) != layout.model.toLatin1()) {
+        *error = QStringLiteral("the radio information does not name the model %1").arg(layout.model);
+        return std::nullopt;
+    }
+    const QString serial = serialFromRadioInfo(head);
+    QByteArray calibration;
+    if (serial.isEmpty() && !read(cal->address, cal->length, calibration, error)) {
+        return std::nullopt;
+    }
+    return radioIdFrom(serial, calibration);
 }
 
 bool readBackup(CpsClient &client, const RadioIdentity &identity, const RadioLayout &layout,
@@ -312,12 +353,33 @@ bool loadBackup(const QString &folder, Backup &backup, QString *error)
     return true;
 }
 
+QStringList backedUpRadios(const QString &root)
+{
+    return QDir(root).entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+}
+
+BackupChoice findBackupForRadio(const QString &root, const QString &connectedId, const QString &requestedId)
+{
+    BackupChoice choice;
+    if (!connectedId.isEmpty() && !requestedId.isEmpty() && connectedId != requestedId) {
+        choice.error = QStringLiteral("the connected radio is %1, not %2 as named with --radio").arg(connectedId, requestedId);
+        return choice;
+    }
+    choice.radioId = connectedId.isEmpty() ? requestedId : connectedId;
+    if (choice.radioId.isEmpty()) {
+        choice.error = QStringLiteral("which radio is connected is not known");
+        return choice;
+    }
+    choice.folder = findVerifiedBackup(root, choice.radioId, &choice.error);
+    return choice;
+}
+
 QString findVerifiedBackup(const QString &root, const QString &radioId, QString *error)
 {
     const QDir dir(root);
     QString radio = radioId;
     if (radio.isEmpty()) {
-        const QStringList radios = dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+        const QStringList radios = backedUpRadios(root);
         if (radios.isEmpty()) {
             *error = QStringLiteral("no backups found in %1").arg(QDir::toNativeSeparators(root));
             return {};
