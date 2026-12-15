@@ -60,6 +60,7 @@ UseChannel channelTaken;
 std::atomic<Activity> airActivity{Activity::Idle};
 // A carrier on the channel's own frequency, for the green LED.
 std::atomic<bool> carrierShown{false};
+std::atomic<bool> speakerShown{false};
 bool onAir = false;
 // The chips are up: set after the start or a restart of the baseband.
 std::atomic<bool> chipsReady{false};
@@ -73,7 +74,8 @@ constexpr int ChipTonePercent = 50;
 // channel with a receive tone opens the speaker on the tone alone, else
 // on the carrier; squelch level 0 forces only the carrier open.
 constexpr os::Ticks FmPollMs = 10;
-// On a DMR channel the receiver's carrier is read this often.
+// On a DMR channel the receiver's carrier is read this often, and as
+// often as on FM while battery save looks for a signal.
 constexpr os::Ticks DmrCarrierPollMs = 50;
 constexpr os::Ticks IdleWaitMs = 1000;
 constexpr int DefaultSquelchLevel = 3;
@@ -125,6 +127,32 @@ std::uint8_t burstColourCode = NoColourCode;
 // The repeater's inbound channel on the channel's slot.
 logic::InboundSlot inbound;
 services::BatterySaver saver;
+// Battery save: the receiver stays awake this long after the speaker
+// closes, so a reply is not missed.
+constexpr os::Ticks SaveHoldMs = 2200;
+// A carrier that does not open the speaker keeps the receiver awake this
+// long in each look: on FM, for a tone detector to lock; on DMR, twice a
+// voice superframe, for the slot timing to be found.
+constexpr os::Ticks SaveFmCarrierMs = 2200;
+constexpr os::Ticks SaveDmrCarrierMs = 720;
+services::CarrierHold saveCarrier;
+// A direct DMR signal is on the air in bursts, one in each 60 ms frame,
+// too short for the squelch gate. On a direct channel the receiver's
+// carrier read in two frames in a row counts as heard while it lasts; a
+// single read only lets the look go on for a frame.
+constexpr os::Ticks DmrFrameMs = 60;
+constexpr os::Ticks DmrBurstRepeatMs = DmrFrameMs / 2;
+bool dmrBurstSeen = false;
+os::Ticks dmrBurstFrom = 0;
+os::Ticks dmrBurstAt = 0;
+// What kept the receiver awake at the last step, for the status.
+const char *saveAwakeFor = nullptr;
+// At most this many events from before a sleep are dropped at the wake.
+constexpr int MaxStaleEvents = 32;
+// When battery save last woke the receiver. Levels read sooner than
+// SaveSettleMs after it may not have settled.
+os::Ticks saveWokeAt = 0;
+constexpr os::Ticks SaveSettleMs = 40;
 
 // A console PTT that releases itself.
 bool pttTimed = false;
@@ -267,11 +295,10 @@ void setSpeaker(bool open)
         return;
     }
     speakerOpen = open;
+    speakerShown.store(open);
     updateActivity();
-    if (open) {
-        power::hold(power::AwakeReason::Carrier);
-    } else {
-        power::release(power::AwakeReason::Carrier);
+    if (!open) {
+        saver.holdFor(os::nowMs(), SaveHoldMs);
     }
     ui::post(ui::Receiving{open});
     // On FM the baseband passes audio only while told of a carrier; on DMR
@@ -423,7 +450,8 @@ void fmReceive()
     }
     const int level = squelchLevel < 1 ? 1 : squelchLevel;
     const char *problem = fm->receive(fmChannel, level);
-    saver.reset();
+    saver.lookFrom(os::nowMs());
+    saveCarrier.reset();
     carrierGate.reset();
     carrierGate.setForcedOpen(squelchLevel == 0);
     toneGate.reset();
@@ -435,6 +463,8 @@ void fmReceive()
     }
     receiveRefusal = nullptr;
     basebandAnalogReceive();
+    // The look starts once the baseband listens too.
+    saver.lookFrom(os::nowMs());
     logReceiving();
     setSpeaker(gateOpen());
 }
@@ -547,8 +577,11 @@ void dmrReceive()
         return;
     }
     const char *problem = fm->receive(fmChannel, 1);
-    saver.reset();
+    saver.lookFrom(os::nowMs());
+    saveCarrier.reset();
     carrierGate.reset();
+    toneGate.reset();
+    dmrBurstSeen = false;
     if (problem != nullptr) {
         refuseReceive(problem);
         return;
@@ -557,6 +590,8 @@ void dmrReceive()
     bool ok = !HasBaseband;
     withBaseband([&ok](auto &b) { ok = b.setDigital(dmrSettings, fmChannel.receiveHz, dmrTransmitHz(), dmrRepeater); });
     digitalSince = os::nowMs();
+    // The look starts once the baseband listens too.
+    saver.lookFrom(digitalSince);
     if (!ok) {
         channelUsed = false;
     }
@@ -776,16 +811,28 @@ void noteLevel(int dbm)
 
 void pollDmr()
 {
-    // The carrier for the green LED: read less often than on FM.
+    // The carrier for the green LED: read less often than on FM, unless
+    // battery save cycles without timing or a call, and a look must find
+    // it quickly.
     static os::Ticks carrierPolled = 0;
-    if (os::nowMs() - carrierPolled >= DmrCarrierPollMs) {
+    const bool looking = saver.active() && !timingFound && !call.active();
+    if (os::nowMs() - carrierPolled >= (looking ? FmPollMs : DmrCarrierPollMs)) {
         carrierPolled = os::nowMs();
         const services::FmReceiveStatus s = fm->status();
         carrierGate.update(s.carrier);
         showCarrier(carrierGate.heard());
-        noteLevel(s.rssiDbm);
-        if (!carrierHeard) {
-            roam::quiet(s.rssiDbm);
+        if (s.carrier && !dmrRepeater && carrierPolled - saveWokeAt >= SaveSettleMs) {
+            if (!dmrBurstSeen || carrierPolled - dmrBurstAt >= DmrFrameMs) {
+                dmrBurstFrom = carrierPolled;
+            }
+            dmrBurstSeen = true;
+            dmrBurstAt = carrierPolled;
+        }
+        if (os::nowMs() - saveWokeAt >= SaveSettleMs) {
+            noteLevel(s.rssiDbm);
+            if (!carrierHeard) {
+                roam::quiet(s.rssiDbm);
+            }
         }
     }
     withBaseband([](auto &b) {
@@ -796,9 +843,6 @@ void pollDmr()
     });
     if (call.expired(os::nowMs())) {
         endCall("lost");
-    }
-    if (call.active()) {
-        power::activity();
     }
 }
 
@@ -824,13 +868,6 @@ void pollFm()
     const services::FmReceiveStatus s = fm->status();
     carrierGate.update(s.carrier);
     showCarrier(carrierGate.heard());
-    // A carrier, debounced, keeps battery save off, so a tone detector has
-    // time to lock before the speaker opens. A single poll does not: the
-    // first one after the receiver wakes can read a carrier that is not
-    // there.
-    if (carrierGate.heard()) {
-        power::activity();
-    }
     toneGate.update(s.toneHeard);
     const bool open = gateOpen();
     if (open != speakerOpen) {
@@ -1057,8 +1094,9 @@ CallStart startDigitalTransmit(services::FmChannel channel)
         logDmrRefused("outside the radio's transmit bands", "TX not allowed");
         return CallStart::Refused;
     }
-    // A reception just started has not reported a carrier on the air yet:
-    // the channel counts as quiet only once it had time to.
+    // A reception just started, or woken from battery save, has not
+    // reported a carrier on the air yet: the channel counts as quiet only
+    // once it had time to.
     const os::Ticks listened = os::nowMs() - digitalSince;
     if (!timingFound && !carrierHeard && listened < CarrierReportMs) {
         awaitDmrEvent(services::dmr::Event::Kind::CarrierFound, CarrierReportMs - listened);
@@ -1444,6 +1482,16 @@ void startTransmit()
         ui::post(ui::Notice{"TX not allowed"});
         return;
     }
+    // Just woken from battery save, the squelch has not had a look yet:
+    // the channel counts as quiet only once it had.
+    while (os::nowMs() - saveWokeAt < services::BatterySaver::LookMs) {
+        if (pttReleasedMeanwhile()) {
+            log::info("fm") << "PTT: released before transmitting";
+            return;
+        }
+        os::sleepMs(FmPollMs);
+        pollFm();
+    }
     using Match = logic::ChannelUse::Match;
     // Without tone squelch the receive tone is not listened for: the
     // carrier's tone is not known.
@@ -1515,6 +1563,18 @@ void stopTransmit(const char *why)
 void bringUp()
 {
     chipsReady.store(false);
+    // The set-up below is for a receiver that receives; the baseband's own
+    // set-up follows its restart.
+    if (fm->receiverAsleep()) {
+        fm->wakeReceiver();
+        saveWokeAt = os::nowMs();
+    }
+    // The restarted chip knows nothing of the timing or call found before.
+    if (fmChannel.digital) {
+        endCall("restarted");
+        forgetHeard();
+        saveCarrier.reset();
+    }
     withBaseband([](auto &b) {
         log::info("baseband") << "starting";
         const os::Ticks started = os::nowMs();
@@ -1536,6 +1596,8 @@ void bringUp()
         }
     });
     chipsReady.store(true);
+    // A cycle running goes on with a whole look at the new set-up.
+    saver.lookFrom(os::nowMs());
     log::info("radio") << "ready";
 }
 
@@ -1559,7 +1621,7 @@ void restartIfRefusing()
 
 const char *saveModeText(std::uint8_t mode)
 {
-    constexpr const char *Texts[] = {"off", "on, 150 ms sleep", "on, 70 ms sleep"};
+    constexpr const char *Texts[] = {"off", "on, 360 ms cycle", "on, 180 ms cycle"};
     return Texts[mode <= 2 ? mode : 1];
 }
 
@@ -1568,60 +1630,175 @@ void saveStatus()
     lib::StaticString<64> reasons;
     for (unsigned i = 0; i < static_cast<unsigned>(power::AwakeReason::Count); ++i) {
         const auto reason = static_cast<power::AwakeReason>(i);
-        if (power::isHeld(reason)) {
+        // The display does not count for the receiver.
+        if (reason != power::AwakeReason::Display && power::isHeld(reason)) {
             reasons << (reasons.view().empty() ? "" : ", ") << power::name(reason);
         }
     }
+    if (saveAwakeFor != nullptr) {
+        reasons << (reasons.view().empty() ? "" : ", ") << saveAwakeFor;
+    }
+    if (saver.held()) {
+        reasons << (reasons.view().empty() ? "" : ", ") << "a signal lately";
+    }
     log::info("power") << "battery save " << saveModeText(saver.mode()) << "; "
-                       << (saver.active() ? (saver.asleep() ? "receiver asleep" : "listening") : "awake") << ", "
+                       << (saver.active() ? (saver.asleep() ? "receiver asleep" : "looking") : "awake") << ", "
                        << saver.cycles() << " sleeps so far; awake for: "
                        << (reasons.view().empty() ? std::string_view("nothing") : reasons.view()) << ", idle "
-                       << power::idleForMs() / 1000 << " s";
+                       << power::idleForMs(power::AwakeReason::Display) / 1000 << " s";
+}
+
+// What keeps the receiver awake in battery save now, or nullptr: an open
+// speaker; a burst of roaming passes; on DMR slot timing or any call, and
+// timing not verified yet or a call for others while their carrier lasts;
+// a carrier, debounced (on DMR also the baseband's carrier report, a
+// timing seen or direct bursts), for a while from when it is first
+// heard; a squelch or tone gate counting up to open, or a direct burst
+// waiting for the next frame.
+const char *saveSignal()
+{
+    const bool digital = fmChannel.digital;
+    const os::Ticks now = os::nowMs();
+    const bool burstNow = digital && dmrBurstSeen && now - dmrBurstAt < DmrFrameMs;
+    const bool burst = burstNow && dmrBurstAt - dmrBurstFrom >= DmrBurstRepeatMs;
+    const bool carrier = carrierGate.heard() || (digital && (carrierHeard || burst));
+    // The hold follows the carrier all the time, also while something
+    // else keeps the receiver awake.
+    const os::Ticks window = digital ? SaveDmrCarrierMs : SaveFmCarrierMs;
+    const bool carrierHolds = saveCarrier.update(now, carrier || (digital && timingSeen), window);
+    if (speakerOpen) {
+        return "speaker";
+    }
+    if (roam::inBurst()) {
+        return "roaming";
+    }
+    if (digital && timingFound) {
+        return "timing";
+    }
+    if (digital && call.active()) {
+        return "call";
+    }
+    if (digital && callIgnored && carrier) {
+        return "call for others";
+    }
+    if (digital && timingSeen && carrier) {
+        return "timing unverified";
+    }
+    if (carrierHolds) {
+        return "carrier";
+    }
+    // A burst still waiting for the next frame; once it came, the carrier
+    // holds only its window.
+    if (carrierGate.rising() || (!digital && toneGate.rising()) || (burstNow && !burst)) {
+        return "squelch";
+    }
+    return nullptr;
+}
+
+void saveSleep()
+{
+    // The digital reception stops looking first; otherwise the sleeping
+    // receiver passes for a carrier.
+    if (fmChannel.digital) {
+        withBaseband([](auto &b) {
+            if (b.info().running && !b.stopListening()) {
+                log::debug("dmr") << "carrier not taken away before the sleep";
+            }
+        });
+    }
+    fm->sleepReceiver();
+    // Nothing is heard while asleep; the next look starts afresh.
+    carrierGate.reset();
+    toneGate.reset();
+    dmrBurstSeen = false;
+    if (fmChannel.digital) {
+        forgetHeard();
+    }
+    callIgnored = false;
+    saveCarrier.reset();
+    showCarrier(false);
+}
+
+[[gnu::noinline, gnu::cold]] void logListening(bool setUp)
+{
+    if (setUp) {
+        log::debug("power") << "digital reception set up anew after sleep";
+    } else {
+        log::warning("power") << "digital reception not restarted after sleep";
+    }
+}
+
+// Wakes a receiver battery save put to sleep. A DMR reception then looks
+// for a carrier again, as the receiver was off meanwhile.
+void saveWake()
+{
+    if (!fm->receiverAsleep()) {
+        return;
+    }
+    fm->wakeReceiver();
+    saveWokeAt = os::nowMs();
+    if (fmChannel.digital) {
+        // What the baseband reported around the sleep is stale. One that
+        // lost its set-up meanwhile gets it anew; one that is not running
+        // has nothing to resume, as its start sets it up.
+        withBaseband([](auto &b) {
+            if (!b.info().running) {
+                return;
+            }
+            services::dmr::Event e;
+            for (int i = 0; i < MaxStaleEvents && b.nextEvent(e); ++i) {
+            }
+            if (!b.listenAgain()) {
+                logListening(b.setDigital(dmrSettings, fmChannel.receiveHz, dmrTransmitHz(), dmrRepeater));
+            }
+        });
+        // Listening starts afresh: a carrier on the air is reported within
+        // CarrierReportMs from here.
+        digitalSince = os::nowMs();
+    }
 }
 
 // Sleeps or wakes the receiver as battery save asks.
 void saveStep()
 {
-    // Battery save sleeps only an FM receiver; a DMR receiver would lose
-    // the signal's timing.
-    const bool receiverOn = !fmChannel.digital && !transmitting && (fm->receiving() || fm->receiverAsleep());
+    const bool receiverOn = !transmitting && (fm->receiving() || fm->receiverAsleep());
     const bool wasActive = saver.active();
-    switch (saver.update(os::nowMs(), power::idleForMs(), receiverOn)) {
+    // The display does not concern the receiver: a lit screen does not
+    // keep it awake.
+    const os::Ticks idle = power::idleForMs(power::AwakeReason::Display);
+    saveAwakeFor = receiverOn ? saveSignal() : nullptr;
+    switch (saver.update(os::nowMs(), idle, receiverOn, saveAwakeFor != nullptr)) {
     case services::BatterySaver::Action::Sleep:
-        fm->sleepReceiver();
+        saveSleep();
         break;
     case services::BatterySaver::Action::Wake:
-        fm->wakeReceiver();
+        saveWake();
+        saver.lookFrom(os::nowMs());
         break;
     case services::BatterySaver::Action::None:
         break;
     }
     if (saver.active() != wasActive) {
         if (saver.active()) {
-            log::info("power") << "battery save: receiver sleeps " << services::BatterySaver::offMs(saver.mode())
-                               << " ms, listens " << services::BatterySaver::ListenMs << " ms";
+            log::info("power") << "battery save: " << services::BatterySaver::periodMs(saver.mode()) << " ms cycle, looks "
+                               << services::BatterySaver::LookMs << " ms";
         } else {
             log::info("power") << "battery save ended after " << saver.cycles() << " sleeps so far";
         }
     }
 }
 
-// Every command finds the receiver awake.
-void endSave()
+// Every command finds the receiver awake. It does not end the cycle: the
+// receiver gets a whole look after it, then cycles on.
+void wakeForCommand()
 {
-    if (!saver.active()) {
-        return;
-    }
-    if (fm->receiverAsleep()) {
-        fm->wakeReceiver();
-    }
-    saver.reset();
-    log::info("power") << "battery save ended after " << saver.cycles() << " sleeps so far";
+    saveWake();
+    saver.lookFrom(os::nowMs());
 }
 
 void applyChannel(const UseChannel &u)
 {
-    endSave();
+    wakeForCommand();
     const services::Channel &c = u.channel;
     if (transmitting) {
         if (callGoesOn(channelUsed, roam::newZoneWaiting(), usedChannel, c, u.chosen)) {
@@ -1673,7 +1850,7 @@ void followPtt(logic::PttKey::Action action)
     case logic::PttKey::Action::Start:
         break;
     }
-    endSave();
+    wakeForCommand();
     if (!chipsReady.load()) {
         log::info("radio") << "PTT: not ready yet";
         return;
@@ -1685,9 +1862,12 @@ void followPtt(logic::PttKey::Action action)
 
 void handle(Message &message)
 {
-    // Battery save's own messages leave the receiver as it is.
-    if (std::get_if<BatterySave>(&message) == nullptr && std::get_if<BatterySaveStatus>(&message) == nullptr) {
-        endSave();
+    // Every command finds the receiver awake; battery save's own messages
+    // leave it as it is.
+    const bool saveMessage =
+        std::get_if<BatterySave>(&message) != nullptr || std::get_if<BatterySaveStatus>(&message) != nullptr;
+    if (!saveMessage) {
+        wakeForCommand();
     }
     if (transmitting && logic::endsTransmission(message)) {
         stopTransmit("another command");
@@ -1852,6 +2032,11 @@ void handle(Message &message)
                    },
                },
         message);
+    // A command does not end the cycle: the receiver gets a whole look
+    // after it, then cycles on.
+    if (!saveMessage) {
+        saver.lookFrom(os::nowMs());
+    }
 }
 
 // Switched off, the radio takes only a GPS supply switch-off.
@@ -1870,7 +2055,11 @@ void takeWhileOff(const Message &m)
 // supply switch-off. Only a restart brings it back.
 [[gnu::noinline]] void switchOffForGood()
 {
-    endSave();
+    // A receiver battery save put to sleep wakes to be switched off; the
+    // cycle is not stepped again.
+    if (fm->receiverAsleep()) {
+        fm->wakeReceiver();
+    }
     pttTimed = false;
     stopTransmit("switching off");
     endCall("switched off");
@@ -1958,7 +2147,6 @@ void radioMain(void *)
             roam::otherCall();
         }
         roam::step();
-        saveStep();
         restartIfRefusing();
         if (transmitting && timeoutS != 0 && os::nowMs() - transmitStarted >= static_cast<os::Ticks>(timeoutS) * 1000) {
             stopTransmit("timeout");
@@ -1972,10 +2160,13 @@ void radioMain(void *)
             }
             fm->keepLocked();
         }
+        // After the poll, so a look's last reports count before it ends.
+        saveStep();
         // A level only from a signal: the DMR carrier, or the FM carrier
         // the squelch heard; never the noise between signals.
         const bool signal = fmChannel.digital ? carrierHeard : carrierGate.heard();
-        if (fm->receiving() && signal && os::nowMs() - lastSignalRead >= SignalEveryMs) {
+        if (fm->receiving() && signal && os::nowMs() - lastSignalRead >= SignalEveryMs &&
+            os::nowMs() - saveWokeAt >= SaveSettleMs) {
             lastSignalRead = os::nowMs();
             signalDbm.store(fm->status().rssiDbm);
             signalAt.store(lastSignalRead);
@@ -2018,6 +2209,11 @@ Activity activity()
 bool carrier()
 {
     return carrierShown.load();
+}
+
+bool speakerOn()
+{
+    return speakerShown.load();
 }
 
 void setLevelLog(bool on)

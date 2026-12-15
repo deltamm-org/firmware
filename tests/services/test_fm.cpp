@@ -150,10 +150,13 @@ TEST_CASE("the squelch gate needs three polls either way")
     CHECK(Rda1846Transceiver::squelchOpenNoiseDb(false, 1) == 50);
 
     SquelchGate g;
+    CHECK_FALSE(g.rising());
     CHECK_FALSE(g.update(true));
+    CHECK(g.rising());
     CHECK_FALSE(g.update(true));
     CHECK(g.update(true));
-    CHECK(g.update(false)); // one dropout changes nothing
+    CHECK_FALSE(g.rising()); // open: no longer rising
+    CHECK(g.update(false));  // one dropout changes nothing
     CHECK(g.update(true));
     CHECK(g.update(false));
     CHECK(g.update(false));

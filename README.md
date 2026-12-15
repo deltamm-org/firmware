@@ -56,9 +56,13 @@ the codeplug (`docs/settings-storage.md`). Key lock covers the keypad,
 side keys and knob, with auto lock and forced lock.
 
 **Battery.** Battery save cycles the receiver while the radio is idle,
-with the codeplug's setting, and the backlight goes off after its light
-time. A battery monitor, and auto power-off after a time without use
-(set from the console for now).
+whether its screen is lit or not, on FM and DMR channels, with the
+codeplug's setting: it looks for a signal about every 360 ms (180 ms with
+Fast wake) and sleeps in between, so the start of a call may be missed: up
+to about half a second on FM, more on a channel that opens on a tone, and
+up to about a second on DMR, which also waits for the slot timing. The
+backlight goes off after its light time. A battery monitor, and auto
+power-off after a time without use (set from the console for now).
 
 **GPS.** The built-in receiver, on or off with the codeplug's setting or
 from the menu, using the satellite systems the codeplug or the menu
