@@ -73,6 +73,13 @@ enum class BasebandWorkMode : std::uint8_t
 ///   when there is none.
 /// - searchSlot(slot): after the timing of @p slot (1 or 2) was lost, looks
 ///   for it again, keeping the rest of the digital reception as it is.
+/// - stopListening(): before the receiver sleeps, has the digital
+///   reception stop looking for a carrier, keeping its set-up; a sleeping
+///   receiver can pass for one. False unless a digital reception is set up
+///   and the chip took it.
+/// - listenAgain(): after the receiver slept, has the digital reception
+///   look for a carrier again, keeping its set-up. False unless a digital
+///   reception is set up and the chip took it.
 /// - startDigitalCall(settings, lc, transmitHz, timed, level): transmits
 ///   the call's header, then voice from the microphone; with @p timed (a
 ///   repeater's timing just received) in the channel's slot on that
@@ -110,6 +117,8 @@ concept Baseband = requires(T &bb, const T &state, int step, std::uint16_t hz, s
     { bb.setDigital(dmrSettings, receiveHz, receiveHz, on) } -> std::same_as<bool>;
     { bb.nextEvent(event) } -> std::same_as<bool>;
     { bb.searchSlot(step) } -> std::same_as<bool>;
+    { bb.stopListening() } -> std::same_as<bool>;
+    { bb.listenAgain() } -> std::same_as<bool>;
     { bb.startDigitalCall(dmrSettings, lc, receiveHz, on, level) } -> std::same_as<bool>;
     { bb.endDigitalCall(dmrSettings, lc) } -> std::same_as<bool>;
     { bb.wakeRepeater(dmrSettings, receiveHz) } -> std::same_as<bool>;

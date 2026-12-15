@@ -417,6 +417,41 @@ TEST_CASE("a digital retune starts with no carrier heard: reports from before it
     CHECK_FALSE(baseband.nextEvent(e));
 }
 
+TEST_CASE("after a sleep the digital reception listens again, its set-up kept")
+{
+    FakeSct3258 chip;
+    FakeBoard board;
+    Sct3258 sct(chip, noDelay);
+    Sct3258Baseband baseband(sct, board, Blob, TestAudio, testTrims);
+    REQUIRE(baseband.start());
+    CHECK_FALSE(baseband.stopListening());
+    CHECK_FALSE(baseband.listenAgain());
+
+    dmm::services::dmr::ChannelSettings settings;
+    settings.slot = 1;
+    REQUIRE(baseband.setDigital(settings, 433'450'000, 433'450'000, true));
+    chip.packets.clear();
+    REQUIRE(baseband.stopListening());
+    REQUIRE(chip.packets.size() == 1);
+    CHECK(chip.packets[0] == std::vector<std::uint8_t>{0x00, 0x19, 0x00});
+    chip.packets.clear();
+    chip.reportsBeforeReply = {{0x30, {0x1B, 0x0C}}}; // a carrier from the sleep
+    REQUIRE(baseband.listenAgain());
+    REQUIRE(chip.packets.size() == 1);
+    CHECK(chip.packets[0] == std::vector<std::uint8_t>{0x00, 0x19, 0x01});
+    dmm::services::dmr::Event e;
+    CHECK_FALSE(baseband.nextEvent(e));
+    // Still set up: a retune with the same settings sends only the
+    // reception's restart.
+    chip.packets.clear();
+    REQUIRE(baseband.setDigital(settings, 433'450'000, 433'450'000, true));
+    CHECK(chip.packets.size() == 5);
+
+    REQUIRE(baseband.setCarrier(false));
+    CHECK_FALSE(baseband.stopListening());
+    CHECK_FALSE(baseband.listenAgain());
+}
+
 TEST_CASE("the chip's reports become DMR events")
 {
     using Kind = dmm::services::dmr::Event::Kind;
