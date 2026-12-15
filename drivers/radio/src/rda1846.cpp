@@ -119,6 +119,10 @@ constexpr std::uint16_t ControlNarrow = 0x4006;
 constexpr std::uint16_t ControlWide = 0x7006;
 constexpr std::uint16_t ReceiveOn = 1u << 5;
 constexpr std::uint16_t TransmitOn = 1u << 6;
+// Cleared: deep sleep. Set again, the chip needs PowerUpMs before it
+// receives or transmits (programming guide).
+constexpr std::uint16_t PowerOn = 1u << 2;
+constexpr unsigned PowerUpMs = 10;
 // The chip maker's calibration run after reset, in two steps.
 constexpr std::uint16_t CalibrateA = 0x40A4;
 constexpr std::uint16_t CalibrateB = 0x40A6;
@@ -275,6 +279,10 @@ void Rda1846::setBandwidth(Bandwidth bandwidth)
 
 void Rda1846::setMode(Mode mode)
 {
+    if (mode == Mode::PowerDown) {
+        powerDown();
+        return;
+    }
     const std::uint16_t idle = m_bandwidth == Bandwidth::Wide ? ControlWide : ControlNarrow;
     m_bus.write(ControlRegister, idle);
     m_mode = mode;
@@ -284,6 +292,25 @@ void Rda1846::setMode(Mode mode)
     const bool transmit = mode == Mode::Transmit;
     write(transmit ? m_tuning->transmit : m_tuning->receive);
     m_bus.write(ControlRegister, static_cast<std::uint16_t>(idle | (transmit ? TransmitOn : ReceiveOn)));
+}
+
+void Rda1846::powerDown()
+{
+    // Receive and transmit off first, then the power.
+    const std::uint16_t idle = m_bandwidth == Bandwidth::Wide ? ControlWide : ControlNarrow;
+    m_bus.write(ControlRegister, idle);
+    m_bus.write(ControlRegister, static_cast<std::uint16_t>(idle & ~PowerOn));
+    m_mode = Mode::PowerDown;
+}
+
+void Rda1846::powerUp(void (*sleepMs)(unsigned))
+{
+    if (m_mode != Mode::PowerDown) {
+        return;
+    }
+    m_bus.write(ControlRegister, m_bandwidth == Bandwidth::Wide ? ControlWide : ControlNarrow);
+    sleepMs(PowerUpMs);
+    m_mode = Mode::Idle;
 }
 
 std::uint16_t Rda1846::squelchWord(int openDbm, int closeDbm)

@@ -34,6 +34,9 @@ constexpr unsigned PowerStepMs = 1;
 // time this long after tuning. A lock lost for good is logged only a few
 // times.
 constexpr std::uint32_t LockCheckMs = 100;
+// After a wake from battery save the first check comes sooner, within the
+// shortest look.
+constexpr std::uint32_t WakeLockCheckMs = 50;
 constexpr unsigned UnlockLogs = 3;
 
 // Log lines are built in their own frames, kept out of the callers that go
@@ -244,6 +247,7 @@ void Rda1846Transceiver::idle()
     m_rf.setTransmitPath(false);
     m_rf.setPowerControl(0);
     m_power = 0;
+    m_chip.powerUp(m_sleepMs);
     m_chip.setMode(Chip::Mode::Idle);
     m_asleep = false;
 }
@@ -261,7 +265,13 @@ void Rda1846Transceiver::sleepReceiver()
         return;
     }
     setPin(frontEnd(), false);
-    m_chip.setMode(Chip::Mode::Idle);
+    // Deep sleep, unless the GPS receiver's supply, on one of the chip's
+    // pins, is on.
+    if (m_gpsOn) {
+        m_chip.setMode(Chip::Mode::Idle);
+    } else {
+        m_chip.powerDown();
+    }
     m_asleep = true;
 }
 
@@ -270,10 +280,11 @@ void Rda1846Transceiver::wakeReceiver()
     if (!m_asleep) {
         return;
     }
+    m_chip.powerUp(m_sleepMs);
     m_chip.setMode(Chip::Mode::Receive);
     setPin(frontEnd(), true);
     m_asleep = false;
-    m_lockCheckedMs = os::nowMs();
+    m_lockCheckedMs = os::nowMs() - (LockCheckMs - WakeLockCheckMs);
 }
 
 unsigned Rda1846Transceiver::frontEnd() const
