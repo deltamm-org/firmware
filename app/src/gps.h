@@ -53,7 +53,13 @@ struct ChipCommand
     lib::StaticString<64> text;
 };
 
-using Message = std::variant<Power, PowerSave, Need, Report, Raw, Systems, ChipCommand>;
+/// The radio task switched the receiver's supply as asked.
+struct Supply
+{
+    bool on;
+};
+
+using Message = std::variant<Power, PowerSave, Need, Report, Raw, Systems, ChipCommand, Supply>;
 
 /// Starts the gps task, which owns @p port. The receiver stays off until
 /// a Power message.

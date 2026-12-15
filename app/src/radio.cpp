@@ -4,6 +4,7 @@
 #include "radio.h"
 
 #include "audio.h"
+#include "gps.h"
 #include "radio_internal.h"
 #include "radio_logic.h"
 #include "roaming.h"
@@ -1596,6 +1597,7 @@ void handle(Message &message)
                    [](const GpsPower &g) {
                        fm->setGpsPower(g.on);
                        log::info("gps") << "receiver power " << (g.on ? "on" : "off");
+                       gps::post(gps::Supply{g.on});
                    },
                },
         message);

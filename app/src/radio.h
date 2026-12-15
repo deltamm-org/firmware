@@ -194,7 +194,7 @@ struct RoamAutomatic
 };
 
 /// Switches the GPS receiver's supply, which runs through the FM
-/// transceiver's pins.
+/// transceiver's pins, and reports it back to the gps task.
 struct GpsPower
 {
     bool on;
