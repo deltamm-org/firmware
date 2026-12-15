@@ -11,6 +11,7 @@
 #include "radio.h"
 #include "standby.h"
 #include "system.h"
+#include "ui_pacer.h"
 
 #include "dmm/lib/variant.h"
 #include "dmm/os/os.h"
@@ -118,6 +119,15 @@ public:
         } while (!line.empty());
         m_dirty = true;
         m_lock.unlock();
+    }
+
+    // Lines came since the rows were last drawn.
+    bool dirty()
+    {
+        m_lock.lock();
+        const bool dirty = m_dirty;
+        m_lock.unlock();
+        return dirty;
     }
 
     // Draws the rows if anything changed; the newest at the bottom.
@@ -876,7 +886,42 @@ void uiMain(void *)
     os::Ticks noticeUntil = 0;
     bool noticeShown = false;
     bool volumeNoticeUp = false; // the notice up is the volume one
+    std::string_view noticeText;
     constexpr os::Ticks NoticeMs = 1500;
+    // What messages left out of date: drawn, and sent to the radio, once
+    // for the latest state.
+    UiPacer pacer;
+    auto wholePending = [&] { return (pacer.wanted() & UiPacer::Whole) != 0; };
+    // The channel in use to the radio task, if it changed since it was
+    // last sent.
+    // Whether the user chose one of the channels not yet sent, rather than
+    // only changing its settings: the radio task then starts it on its own
+    // repeater.
+    bool channelChosen = false;
+    auto sendChannel = [&] {
+        if (!pacer.takeChannel()) {
+            return;
+        }
+        const bool chosen = channelChosen;
+        channelChosen = false;
+        if (channels == nullptr || !channels->current()) {
+            return;
+        }
+        const Channel &c = *channels->current();
+        static std::uint32_t groups[CodeplugSource::MaxReceiveGroups];
+        std::size_t n = 0;
+        if (c.digital() && c.dmr.groupList != services::dmr::ChannelSettings::NoGroupList && codeplug != nullptr) {
+            n = codeplug->receiveGroups(c.dmr.groupList, groups);
+        }
+        radio::setReceiveGroups(std::span(groups, n));
+        radio::useChannel(radio::UseChannel{c, channels->squelch(), chosen});
+    };
+    // Every other message for the radio task goes after the channel it is
+    // meant for.
+    auto toRadio = [&](const radio::Message &m) {
+        sendChannel();
+        return radio::post(m);
+    };
 
     // The standby, log and key test screens take the lock; the zone list,
     // the test pattern and full-screen messages do not.
@@ -889,9 +934,10 @@ void uiMain(void *)
     };
     auto notice = [&](std::string_view text) {
         volumeNoticeUp = false;
-        drawNotice(d, text);
+        noticeText = text;
         noticeShown = true;
         noticeUntil = os::nowMs() + NoticeMs;
+        pacer.want(UiPacer::Notice, os::nowMs());
     };
     // The radio's chips are up and the start screen is gone.
     auto hardwareUp = [&] { return view != View::Start && radio::ready(); };
@@ -913,7 +959,7 @@ void uiMain(void *)
     // Battery save also decides whether the GPS receiver sleeps between fixes.
     auto setBatterySave = [&](std::uint8_t mode) {
         batterySave = mode;
-        radio::post(radio::BatterySave{mode});
+        toRadio(radio::BatterySave{mode});
         gps::post(gps::PowerSave{mode != 0});
     };
     auto standbyState = [&] {
@@ -1121,10 +1167,8 @@ void uiMain(void *)
     auto listHint = [&]() -> std::string_view {
         return view == View::RoamStatus ? "Menu: search   Exit: back" : "Menu: use   Exit: back";
     };
-    auto redrawView = [&] {
-        // A full redraw covers any notice: the next one is drawn whole.
-        noticeShown = false;
-        volumeNoticeUp = false;
+    // The whole screen for the view; only through the pacer.
+    auto drawView = [&] {
         const bool radioScreen =
             view == View::Standby || isList(view) || view == View::Gps;
         barHeader(radioScreen);
@@ -1155,6 +1199,41 @@ void uiMain(void *)
         } else if (HasKeyTest && view == View::KeyTest) {
             keyTest.draw(d);
         }
+    };
+    // The whole screen is out of date; a full redraw covers any notice, so
+    // the next one is drawn whole.
+    auto redrawView = [&] {
+        noticeShown = false;
+        volumeNoticeUp = false;
+        pacer.want(UiPacer::Whole, os::nowMs());
+    };
+    // Draws what the pacer holds, then the notice, if one is up, on top.
+    auto drawPending = [&] {
+        const os::Ticks start = os::nowMs();
+        const std::uint8_t parts = pacer.takeDrawing();
+        if ((parts & UiPacer::Whole) != 0) {
+            drawView();
+        } else {
+            if ((parts & UiPacer::Menu) != 0 && view == View::Menu) {
+                if (menuNav.choosing()) {
+                    drawMenuValue();
+                } else {
+                    drawMenu();
+                }
+            }
+            if ((parts & UiPacer::List) != 0 && isList(view)) {
+                zonePicker.draw(d, listHint());
+            }
+            if ((parts & UiPacer::Log) != 0 && view == View::Log && !noticeShown) {
+                logView.draw(d, HeaderFont.height, false);
+            }
+        }
+        if (noticeShown && volumeNoticeUp) {
+            drawVolumeNotice(d, volumeLevel, true);
+        } else if (noticeShown) {
+            drawNotice(d, noticeText);
+        }
+        pacer.drawn(start, os::nowMs());
     };
     auto show = [&](View v) {
         view = v;
@@ -1221,15 +1300,9 @@ void uiMain(void *)
         if (channels == nullptr || !channels->current()) {
             return;
         }
-        const Channel &c = *channels->current();
-        static std::uint32_t groups[CodeplugSource::MaxReceiveGroups];
-        std::size_t n = 0;
-        if (c.digital() && c.dmr.groupList != services::dmr::ChannelSettings::NoGroupList && codeplug != nullptr) {
-            n = codeplug->receiveGroups(c.dmr.groupList, groups);
-        }
-        radio::setReceiveGroups(std::span(groups, n));
         heard.shown = false;
-        radio::useChannel(radio::UseChannel{c, channels->squelch(), chosen});
+        channelChosen = channelChosen || chosen;
+        pacer.want(UiPacer::Channel, os::nowMs());
         if (view == View::Standby) {
             redrawView();
         }
@@ -1304,7 +1377,7 @@ void uiMain(void *)
         }
         if (s.roaming != was.roaming) {
             autoRoaming = s.roaming;
-            radio::post(radio::RoamAutomatic{autoRoaming});
+            toRadio(radio::RoamAutomatic{autoRoaming});
             log::info("ui") << "auto roaming " << (autoRoaming ? "on" : "off");
         }
         if (s.roamZone != was.roamZone) {
@@ -1429,15 +1502,11 @@ void uiMain(void *)
         case Step::None:
             break;
         case Step::Moved:
-            if (menuNav.choosing()) {
-                // Tried at once where that is harmless; Menu keeps it.
-                if (menu::previews(menuNav.current().item)) {
-                    useMenuValue(menuNav.current().item, menuNav.chosen());
-                }
-                drawMenuValue();
-            } else {
-                drawMenu();
+            // Tried at once where that is harmless; Menu keeps it.
+            if (menuNav.choosing() && menu::previews(menuNav.current().item)) {
+                useMenuValue(menuNav.current().item, menuNav.chosen());
             }
+            pacer.want(UiPacer::Menu, os::nowMs());
             break;
         case Step::Opened:
             show(View::Menu);
@@ -1487,9 +1556,9 @@ void uiMain(void *)
         if (view == View::RoamStatus) {
             if (step && (key == Key::Up || key == Key::Down)) {
                 zonePicker.move(key == Key::Up ? -1 : 1);
-                zonePicker.draw(d, listHint());
+                pacer.want(UiPacer::List, os::nowMs());
             } else if (press && key == Key::Menu && zonePicker.chosen() == SearchNowRow) {
-                radio::post(radio::RoamNow{});
+                toRadio(radio::RoamNow{});
             } else if (press && key == Key::Exit) {
                 show(View::Menu);
             }
@@ -1498,7 +1567,7 @@ void uiMain(void *)
         if (view == View::ZonePicker) {
             if (step && (key == Key::Up || key == Key::Down)) {
                 zonePicker.move(key == Key::Up ? -1 : 1);
-                zonePicker.draw(d, listHint());
+                pacer.want(UiPacer::List, os::nowMs());
             } else if (press && (key == Key::Menu || key == Key::Front1)) {
                 channels->selectZone(zonePicker.chosen());
                 show(View::Standby);
@@ -1579,7 +1648,7 @@ void uiMain(void *)
             f = sideShort[k];
         }
         if (f == services::KeyFunction::Roam) {
-            radio::post(radio::RoamNow{});
+            toRadio(radio::RoamNow{});
         }
     };
     auto onLockVerdict = [&](Verdict v) {
@@ -1622,7 +1691,10 @@ void uiMain(void *)
             }
         }
         Message m;
-        if (inbox.receive(m, RedrawStepMs)) {
+        // While something is out of date, only as long as the pacer allows:
+        // a message that comes meanwhile is handled first.
+        const bool got = inbox.receive(m, pacer.waitMs(os::nowMs(), RedrawStepMs));
+        if (got) {
             auto refreshValues = [&] {
                 if (HasKeyTest && view == View::KeyTest) {
                     keyTest.drawValues(d);
@@ -1644,6 +1716,7 @@ void uiMain(void *)
                                keepSettings();
                            },
                            [&](const ShowTestPattern &) {
+                               pacer.takeDrawing();
                                drawTestPattern(d);
                                view = View::TestPattern;
                            },
@@ -1679,6 +1752,8 @@ void uiMain(void *)
                                        const bool down = e.type == Type::Press;
                                        const Verdict v = keyLock.ptt(down, lockContext());
                                        if (v == Verdict::Pass) {
+                                           // The channel first: PTT goes out on the channel shown.
+                                           sendChannel();
                                            radio::setPtt(down);
                                        } else {
                                            log::info("ui") << "PTT refused: keys locked";
@@ -1796,7 +1871,7 @@ void uiMain(void *)
                            },
                            [&](const SetAutoRoaming &r) {
                                autoRoaming = r.on;
-                               radio::post(radio::RoamAutomatic{autoRoaming});
+                               toRadio(radio::RoamAutomatic{autoRoaming});
                                keepSettings();
                            },
                            [&](const KeyLockSettings &s) {
@@ -1879,7 +1954,7 @@ void uiMain(void *)
                                        menuStep(menuNav.turn(moved));
                                    } else if (isList(view)) {
                                        zonePicker.move(moved);
-                                       zonePicker.draw(d, listHint());
+                                       pacer.want(UiPacer::List, os::nowMs());
                                    } else if (view == View::Standby) {
                                        stepChannel(moved);
                                    }
@@ -1905,8 +1980,11 @@ void uiMain(void *)
                                volumeLevel = step;
                                if (changed && view == View::Standby) {
                                    // Only what changes: the notice's number and
-                                   // bar once it is up.
-                                   drawVolumeNotice(d, step, !(noticeShown && volumeNoticeUp));
+                                   // bar once it is up; over a whole screen
+                                   // still to draw, once that is drawn.
+                                   if (!wholePending()) {
+                                       drawVolumeNotice(d, step, !(noticeShown && volumeNoticeUp));
+                                   }
                                    noticeShown = true;
                                    volumeNoticeUp = true;
                                    noticeUntil = os::nowMs() + NoticeMs;
@@ -1945,6 +2023,7 @@ void uiMain(void *)
                                }
                            },
                            [&](const SwitchingOff &) {
+                               pacer.takeDrawing();
                                view = View::Message;
                                d.fillRect(0, 0, d.width(), d.height(), colors::Black);
                                drawText(d, fonts::Spleen8x16, (d.width() - 14 * 8) / 2, (d.height() - 16) / 2, "Switching off",
@@ -1981,6 +2060,12 @@ void uiMain(void *)
             }
             useChannel();
         }
+        if (pacer.channelDue(os::nowMs(), !got)) {
+            sendChannel();
+        }
+        if (pacer.drawingDue(os::nowMs(), !got)) {
+            drawPending();
+        }
         // The backlight goes off after its time, never during a signal or
         // a transmission.
         if (backlightLit && backlightS != 0 && !transmitting && !receiving && view != View::Message &&
@@ -1996,7 +2081,7 @@ void uiMain(void *)
         }
         // The home screen's rows that change by themselves: only those whose
         // values changed are drawn again.
-        if (homeShown() && !noticeShown && os::nowMs() - lastHomeCheck >= HomeCheckMs) {
+        if (homeShown() && !noticeShown && !wholePending() && os::nowMs() - lastHomeCheck >= HomeCheckMs) {
             lastHomeCheck = os::nowMs();
             standby.refresh(d, *channels, standbyState());
         }
@@ -2007,7 +2092,7 @@ void uiMain(void *)
             if (!heard.active && os::nowMs() - heard.ended >= CallHoldMs) {
                 heard.shown = false;
                 redrawView();
-            } else if (heard.active && second != lastSecond) {
+            } else if (heard.active && second != lastSecond && !wholePending()) {
                 lastSecond = second;
                 standby.drawCallTime(d, callInfo());
             }
@@ -2017,17 +2102,17 @@ void uiMain(void *)
             if (second != lastSecond) {
                 lastSecond = second;
                 fillRoamStatus(zonePicker);
-                zonePicker.draw(d, listHint());
+                pacer.want(UiPacer::List, os::nowMs());
             }
         }
-        if (view == View::Log) {
+        if (view == View::Log && !wholePending()) {
             const os::Ticks second = os::nowMs() / 1000;
             if (second != lastSecond) {
                 lastSecond = second;
                 drawHeader(d);
             }
-            if (!noticeShown) {
-                logView.draw(d, HeaderFont.height, false);
+            if (!noticeShown && logView.dirty()) {
+                pacer.want(UiPacer::Log, os::nowMs());
             }
         }
     }
