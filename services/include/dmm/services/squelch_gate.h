@@ -40,6 +40,8 @@ public:
     /// Open by the input alone, whether or not forced open.
     bool heard() const { return m_open; }
     bool open() const { return m_forced || m_open; }
+    /// Heard, closed, and counting up to open.
+    bool rising() const { return !m_open && m_count > 0; }
     /// Closed, counts cleared; for a new channel.
     void reset()
     {

@@ -774,6 +774,11 @@ void logStatus()
     logHeardList();
 }
 
+bool inBurst()
+{
+    return roamingChannel && automatic && listener.passing();
+}
+
 void step()
 {
     sitesLock.lock();
