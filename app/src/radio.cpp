@@ -1356,8 +1356,7 @@ void handle(Message &message)
     if (std::get_if<BatterySave>(&message) == nullptr && std::get_if<BatterySaveStatus>(&message) == nullptr) {
         endSave();
     }
-    // Anything but a nudge ends a transmission first.
-    if (transmitting && std::get_if<Nudge>(&message) == nullptr) {
+    if (transmitting && logic::endsTransmission(message)) {
         stopTransmit("another command");
     }
     lib::visit(lib::Overload{

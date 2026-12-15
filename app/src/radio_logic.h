@@ -6,6 +6,9 @@
 // Decisions of the radio task that need no hardware, apart so that host
 // tests reach them.
 
+#include "radio.h"
+
+#include "dmm/lib/variant.h"
 #include "dmm/os/os.h"
 
 #include <atomic>
@@ -104,5 +107,56 @@ private:
     T m_value{};
     std::atomic<bool> m_waiting{false};
 };
+
+/// Whether @p message ends a transmission in progress before it is
+/// handled. Every message type is listed, so a new one does not build until
+/// it is placed here.
+inline bool endsTransmission(const Message &message)
+{
+    return lib::visit(
+        lib::Overload{
+            // Retune, restart or idle the radio, or search: the
+            // transmission cannot go on through them.
+            [](const Restart &) { return true; },
+            [](const FmReceive &) { return true; },
+            [](const FmIdle &) { return true; },
+            [](const FmSquelch &) { return true; },
+            [](const FmTone &t) { return !t.transmit; }, // a receive tone retunes the receiver
+            [](const DmrReceive &) { return true; },
+            [](const RoamNow &) { return true; },
+            [](const RoamUse &) { return true; },
+            [](const RoamingSetup &) { return true; },
+            // Console tests that drive the chips or PTT themselves.
+            [](const PttFor &) { return true; },
+            [](const ChipTone &) { return true; },
+            [](const ChipCommand &) { return true; },
+            // Rewrites the transmit voice shaping, which is not changed
+            // in the middle of an over.
+            [](const VoiceEnhancement &) { return true; },
+            // Applied with the transmission going on: the speaker volume
+            // (the speaker stays off), the GPS receiver's supply, the
+            // microphone, settings for the next transmission, battery
+            // save and roaming switches, and status requests.
+            [](const SpeakerVolume &) { return false; },
+            [](const GpsPower &) { return false; },
+            [](const Microphone &) { return false; },
+            [](const FmMicrophoneLevel &) { return false; },
+            [](const FmTransmitFrequency &) { return false; },
+            [](const FmPower &) { return false; },
+            [](const FmTimeout &) { return false; },
+            [](const FmTransmitAudio &) { return false; },
+            [](const DmrTarget &) { return false; },
+            [](const DmrOwnId &) { return false; },
+            [](const BatterySave &) { return false; },
+            [](const RoamAutomatic &) { return false; },
+            [](const RoamForget &) { return false; },
+            [](const Nudge &) { return false; },
+            [](const Info &) { return false; },
+            [](const FmStatus &) { return false; },
+            [](const RoamStatus &) { return false; },
+            [](const BatterySaveStatus &) { return false; },
+        },
+        message);
+}
 
 } // namespace dmm::app::radio::logic

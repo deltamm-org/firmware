@@ -84,3 +84,39 @@ TEST_CASE("Latest: only the newest value is taken, once")
     CHECK_FALSE(latest.waiting());
     CHECK_FALSE(latest.take(v));
 }
+
+TEST_CASE("a transmission goes on through volume, GPS power and settings for the next one")
+{
+    using namespace dmm::app::radio;
+    using logic::endsTransmission;
+    CHECK_FALSE(endsTransmission(SpeakerVolume{7}));
+    CHECK_FALSE(endsTransmission(GpsPower{true}));
+    CHECK_FALSE(endsTransmission(GpsPower{false}));
+    CHECK_FALSE(endsTransmission(Nudge{}));
+    CHECK_FALSE(endsTransmission(BatterySave{1}));
+    CHECK_FALSE(endsTransmission(Microphone{false}));
+    CHECK_FALSE(endsTransmission(FmMicrophoneLevel{2}));
+    CHECK_FALSE(endsTransmission(FmPower{dmm::services::PowerLevel::High}));
+    CHECK_FALSE(endsTransmission(FmTone{true, {}}));
+    CHECK_FALSE(endsTransmission(RoamAutomatic{true}));
+    CHECK_FALSE(endsTransmission(Info{}));
+}
+
+TEST_CASE("a retune, a restart, a search, a console test or voice shaping ends a transmission")
+{
+    using namespace dmm::app::radio;
+    using logic::endsTransmission;
+    CHECK(endsTransmission(Restart{}));
+    CHECK(endsTransmission(FmReceive{145'500'000, false}));
+    CHECK(endsTransmission(FmIdle{}));
+    CHECK(endsTransmission(FmSquelch{3}));
+    CHECK(endsTransmission(FmTone{false, {}}));
+    CHECK(endsTransmission(DmrReceive{433'450'000, 1, 1}));
+    CHECK(endsTransmission(RoamNow{}));
+    CHECK(endsTransmission(RoamUse{0}));
+    CHECK(endsTransmission(RoamingSetup{}));
+    CHECK(endsTransmission(PttFor{500}));
+    CHECK(endsTransmission(ChipTone{1000, 100}));
+    CHECK(endsTransmission(ChipCommand{ChipCommand::Chip::Fm, {}}));
+    CHECK(endsTransmission(VoiceEnhancement{true}));
+}
