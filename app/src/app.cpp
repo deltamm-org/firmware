@@ -662,7 +662,13 @@ void linkMain(void *)
             flushLog();
             platform->system.restart();
         }
-        os::sleepUntil(wake, programming ? ProgrammingStepMs : LinkStepMs);
+        // Fallen behind, the task looks again a tick from now rather than at
+        // once, so the lower-priority tasks get their turn.
+        const os::Ticks step = programming ? ProgrammingStepMs : LinkStepMs;
+        if (os::nowMs() - wake >= step) {
+            wake = os::nowMs() + 1 - step;
+        }
+        os::sleepUntil(wake, step);
     }
     log::drain(platform->logSink);
 }
