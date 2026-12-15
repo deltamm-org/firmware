@@ -12,6 +12,7 @@
 #include "dmm/os/os.h"
 #include "dmm/services/clock.h"
 #include "dmm/services/gps_schedule.h"
+#include "dmm/services/gps_supply.h"
 #include "dmm/services/log.h"
 #include "dmm/services/nmea.h"
 
@@ -23,6 +24,7 @@ namespace {
 
 namespace log = services::log;
 using services::GpsFix;
+using services::GpsSupply;
 using services::NmeaParser;
 
 board::Gps *port = nullptr;
@@ -31,8 +33,6 @@ os::Task<640> gpsTask;
 os::Queue<Message, 4> inbox;
 
 constexpr os::Ticks PollMs = 50;
-// Silence after power-on, or between sentences, that counts as no data.
-constexpr os::Ticks SilentMs = 5000;
 // How often the clock wants a fresh GPS time.
 constexpr std::uint32_t ClockNeedMs = 60 * 60'000;
 // The clock follows GPS time when it is this far off, at most this often.
@@ -94,7 +94,10 @@ void gpsMain(void *)
 {
     NmeaParser parser;
     services::GpsSchedule schedule;
+    // The supply was switched off as the radio started.
+    GpsSupply supply(os::nowMs());
     bool enabled = false;
+    // The schedule wants the receiver running.
     bool powered = false;
     bool raw = false;
     bool hadFix = false;
@@ -102,7 +105,6 @@ void gpsMain(void *)
     bool silentReported = false;
     std::uint32_t bytes = 0;
     std::uint32_t sentences = 0;
-    os::Ticks lastData = 0;
     os::Ticks clockSetAt = 0;
     bool clockEverSet = false;
     std::uint8_t systems = services::gps_systems::Gps | services::gps_systems::Beidou;
@@ -124,21 +126,60 @@ void gpsMain(void *)
     };
 
     auto powerUp = [&] {
-        radio::post(radio::GpsPower{true});
-        port->start();
         powered = true;
-        parser = NmeaParser();
-        hadFix = false;
-        fixChangePending = false;
         silentReported = false;
-        configured = false;
-        lastText.clear();
-        lastData = os::nowMs();
+        supply.setWanted(true);
     };
     auto powerDown = [&] {
-        port->stop();
-        radio::post(radio::GpsPower{false});
         powered = false;
+        supply.setWanted(false);
+    };
+    auto askSupply = [&](bool on) {
+        if (!radio::post(radio::GpsPower{on})) {
+            supply.notSent();
+        }
+    };
+    // Switches the supply and the link as the supply decides.
+    auto followSupply = [&] {
+        const os::Ticks now = os::nowMs();
+        switch (supply.update(now)) {
+        case GpsSupply::Action::SwitchOn:
+            askSupply(true);
+            break;
+        case GpsSupply::Action::SwitchOff:
+            port->stop();
+            askSupply(false);
+            break;
+        case GpsSupply::Action::OpenLink:
+            port->start();
+            parser = NmeaParser();
+            hadFix = false;
+            fixChangePending = false;
+            configured = false;
+            lastText.clear();
+            break;
+        case GpsSupply::Action::Restart:
+            port->stop();
+            log::warning("gps") << "no data from the receiver for " << GpsSupply::SilentMs / 1000 << " s (" << bytes
+                                << " bytes so far); switching it off and on, try " << supply.restarts() << " of "
+                                << GpsSupply::MaxRestarts;
+            askSupply(false);
+            if (!silentReported) {
+                silentReported = true;
+                tellUi();
+            }
+            break;
+        case GpsSupply::Action::GiveUp:
+            log::warning("gps") << "no data from the receiver after " << GpsSupply::MaxRestarts
+                                << " restarts; left as it is";
+            if (!silentReported) {
+                silentReported = true;
+                tellUi();
+            }
+            break;
+        case GpsSupply::Action::None:
+            break;
+        }
     };
     // Carries out what the schedule decides, and says why in the log.
     auto followSchedule = [&] {
@@ -200,6 +241,12 @@ void gpsMain(void *)
                                auto line = log::info("gps");
                                line << "receiver " << (powered ? "awake" : enabled ? "asleep"
                                                                                    : "off");
+                               if (powered && !supply.linkOpen()) {
+                                   line << " (supply switching)";
+                               }
+                               if (supply.restarts() != 0) {
+                                   line << ", " << supply.restarts() << " restarts since the last position";
+                               }
                                if (enabled) {
                                    line << (schedule.continuous() ? ", kept on" : ", sleeps between fixes");
                                    if (!powered && schedule.shortestNeed() != 0) {
@@ -222,17 +269,19 @@ void gpsMain(void *)
                                }
                            },
                            [&](const ChipCommand &c) {
-                               if (!powered) {
+                               if (!supply.linkOpen()) {
                                    log::info("gps") << "the receiver is off";
                                } else if (!receiver.debugCommand(c.text.view(), write)) {
                                    log::info("gps") << "unknown command, try help";
                                }
                            },
+                           [&](const Supply &s) { supply.switched(s.on, os::nowMs()); },
                        },
                 message);
         }
         followSchedule();
-        if (!powered) {
+        if (!supply.linkOpen()) {
+            followSupply();
             continue;
         }
         std::uint8_t buffer[128];
@@ -242,7 +291,7 @@ void gpsMain(void *)
                 break;
             }
             bytes += static_cast<std::uint32_t>(n);
-            lastData = os::nowMs();
+            supply.data(os::nowMs());
             for (std::size_t i = 0; i < n; ++i) {
                 const NmeaParser::Sentence s = parser.feed(static_cast<char>(buffer[i]));
                 if (s == NmeaParser::Sentence::None) {
@@ -265,6 +314,7 @@ void gpsMain(void *)
                 if (s != NmeaParser::Sentence::Rmc && s != NmeaParser::Sentence::Gga) {
                     continue;
                 }
+                supply.position();
                 if (silentReported) {
                     silentReported = false;
                     log::info("gps") << "receiver sending again";
@@ -290,11 +340,9 @@ void gpsMain(void *)
                 tellUi();
             }
         }
-        if (!silentReported && os::nowMs() - lastData >= SilentMs) {
-            silentReported = true;
-            log::warning("gps") << "no data from the receiver for " << SilentMs / 1000 << " s (" << bytes << " bytes so far)";
-            tellUi();
-        }
+        // Silence is judged only after the bytes waiting are read, so a task
+        // held up for a while does not take the receiver for silent.
+        followSupply();
     }
 }
 
