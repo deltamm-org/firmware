@@ -433,7 +433,7 @@ void systemMain(void *)
             autoOffSet = minutes;
             autoOff.setMinutes(minutes, now);
         }
-        const bool heard = power::isHeld(power::AwakeReason::Carrier) && (air != radio::Activity::FmReceive || radio::carrier());
+        const bool heard = radio::speakerOn() && (air != radio::Activity::FmReceive || radio::carrier());
         const bool inUse = power::isHeld(power::AwakeReason::Transmit) || heard;
         if (autoOff.update(now, idleForMs(), inUse)) {
             softOff("auto power-off");

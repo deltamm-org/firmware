@@ -70,5 +70,8 @@ void setup(const services::RoamingSettings &settings);
 void logStatus();
 /// Roaming between calls; called on every turn of the radio task.
 void step();
+/// A burst of passes over the zone runs now, back to back: the receiver
+/// stays awake for it.
+bool inBurst();
 
 } // namespace dmm::app::radio::roam

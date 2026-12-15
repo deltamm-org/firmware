@@ -67,8 +67,9 @@ struct FmSquelch
 {
     std::uint8_t level;
 };
-/// Battery save: 0 = off; 1 or 2 = the receiver sleeps 150 or 70 ms per
-/// cycle while the radio is idle.
+/// Battery save: 0 = off; 1 or 2 = while the radio is idle, the receiver
+/// looks for a signal once every 360 or 180 ms and sleeps in between, on
+/// FM and DMR alike.
 struct BatterySave
 {
     std::uint8_t mode;
@@ -245,6 +246,8 @@ Activity activity();
 /// on a roaming channel): the receiver's squelch decision, steadied. Any
 /// task may ask.
 bool carrier();
+/// The speaker is open on a call or a signal. Any task may ask.
+bool speakerOn();
 /// Logs each minute the lowest, middle and highest level read on a DMR
 /// channel's own frequency. Off from start; any task may switch it.
 void setLevelLog(bool on);
