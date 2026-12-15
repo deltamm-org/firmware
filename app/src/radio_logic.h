@@ -159,4 +159,92 @@ inline bool endsTransmission(const Message &message)
         message);
 }
 
+/// What is heard on the channel when PTT asks to transmit.
+struct ChannelUse
+{
+    enum class Match : std::uint8_t
+    {
+        Unknown,
+        Same,  // DMR: the channel's colour code; FM: the receive tone
+        Other, // DMR: another colour code; FM: a carrier without the tone
+    };
+    bool inUse = false; // DMR: a call or the inbound channel busy; FM: a carrier
+    Match match = Match::Unknown;
+};
+
+/// Whether the channel's transmit permit lets PTT transmit now.
+inline bool transmitPermitted(services::TransmitPermit permit, const ChannelUse &use)
+{
+    using services::TransmitPermit;
+    if (!use.inUse) {
+        return true;
+    }
+    switch (permit) {
+    case TransmitPermit::Always:
+        return true;
+    case TransmitPermit::ChannelFree:
+        return false;
+    case TransmitPermit::OtherColourCode:
+        return use.match == ChannelUse::Match::Other;
+    case TransmitPermit::SameColourCode:
+    case TransmitPermit::MatchingTone:
+        return use.match == ChannelUse::Match::Same;
+    }
+    return false;
+}
+
+/// A reply to the call @p lc heard: to its group, or to the radio that
+/// called.
+inline services::dmr::FullLc replyTo(const services::dmr::FullLc &lc)
+{
+    using services::dmr::CallType;
+    using services::dmr::Target;
+    return services::dmr::FullLc::voiceCall(
+        lc.privateCall() ? Target{CallType::Private, lc.source} : Target{CallType::Group, lc.destination}, 0);
+}
+
+/// A repeater's inbound channel on the channel's slot, as its timing
+/// reports show it. The repeater also reports it busy through the hang
+/// time after a call, where it keeps the slot for that call's replies: in
+/// the hang time after a call of ours (sent, or heard for us) a busy report
+/// is that conversation, not another call, for a call to the same party.
+class InboundSlot
+{
+public:
+    void report(bool busy)
+    {
+        m_busy = busy;
+        if (!busy) {
+            m_ours = false;
+        }
+    }
+    /// A call of ours ended; a reply goes to @p party (a group, or the
+    /// radio that called).
+    void ourCallEnded(const services::dmr::FullLc &party)
+    {
+        m_ours = true;
+        m_party = party;
+    }
+    /// Another transmission is heard on the slot: the hang time is over.
+    void otherCallHeard() { m_ours = false; }
+    void reset()
+    {
+        m_busy = false;
+        m_ours = false;
+    }
+    /// Busy with something other than our own conversation with the party
+    /// of @p call.
+    bool inUse(const services::dmr::FullLc &call) const
+    {
+        const bool sameParty =
+            call.privateCall() == m_party.privateCall() && call.destination == m_party.destination;
+        return m_busy && !(m_ours && sameParty);
+    }
+
+private:
+    bool m_busy = false;
+    bool m_ours = false;
+    services::dmr::FullLc m_party;
+};
+
 } // namespace dmm::app::radio::logic

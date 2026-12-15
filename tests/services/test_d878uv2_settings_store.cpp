@@ -102,6 +102,7 @@ struct Radio
             ch[i * 0x40 + 9] = 1;           // receive CTCSS
             ch[i * 0x40 + 0x0B] = 9;
             ch[i * 0x40 + 0x19] = 0x80; // carrier squelch, a bit to keep
+            ch[i * 0x40 + 0x1A] = 0x02; // transmit permit: a different colour code
         }
         chip.put(Channels, ch);
         // Zone 0 lists the five channels.
@@ -231,6 +232,8 @@ TEST_CASE("settings store: zone, channel and preferences go out in one write, in
     CHECK(c->squelchMode == SquelchMode::Tone);
     CHECK((r.byte(Channels + 0x48) & 0x40) != 0);
     CHECK((r.byte(Channels + 0x59) & 0x80) != 0);
+    CHECK(r.byte(Channels + 0x5A) == 0x02);
+    CHECK(c->transmitPermit == dmm::services::TransmitPermit::OtherColourCode);
     CHECK(r.codeplug.channel(0)->power == PowerLevel::Low);
     CHECK(r.codeplug.preferences().has_value());
 }
