@@ -74,7 +74,8 @@ struct Event
         /// A burst: a data burst of @c type, or the first voice burst of a
         /// call, with its contents.
         Burst,
-        /// The timing of one slot was lost (@c slot); a call on it is over.
+        /// The timing of one slot was lost (@c slot); a call on it has gone
+        /// quiet.
         SyncLost,
         CarrierFound,
         CarrierLost,
