@@ -115,8 +115,11 @@ os::Ticks lastSignalRead = 0;
 std::atomic<int> signalDbm{0};
 std::atomic<os::Ticks> signalAt{0};
 bool idleLogged = false;
-// The colour code of the last burst heard, for roaming's checks.
+// The colour code of the last burst heard, for roaming's checks and the
+// transmit permit.
 std::uint8_t burstColourCode = NoColourCode;
+// The repeater's inbound channel on the channel's slot.
+logic::InboundSlot inbound;
 services::BatterySaver saver;
 
 // A console PTT that releases itself.
@@ -142,6 +145,7 @@ services::Tone transmitTone;
 services::PowerLevel powerLevel = services::PowerLevel::Low;
 std::uint16_t timeoutS = DefaultTimeoutS;
 bool receiveOnly = false;
+services::TransmitPermit transmitPermit = services::TransmitPermit::Always;
 bool transmitting = false;
 // FM transmit audio takes the transceiver's own microphone input; adding
 // the route through the baseband gives a delayed second copy.
@@ -156,6 +160,9 @@ constexpr os::Ticks DmrEndMs = 1000;
 // timing up to T_SyncWu, at most N_Wakeup times (RepeaterWakeTries).
 constexpr os::Ticks FindSyncMs = 720;
 constexpr os::Ticks RepeaterWakeMs = 360;
+// A repeater on the air is never woken. With PTT held, the radio waits up to
+// this long for its timing or the end of its carrier before refusing.
+constexpr os::Ticks OnAirWaitMs = 2000;
 // Reports this soon after a retune may still come from the frequency left.
 constexpr os::Ticks StaleMs = 20;
 // A level is the mean of this many reads, far enough apart that in fading
@@ -432,6 +439,12 @@ void fmReceive()
     return listed || (dmrSettings.contact.id == 0 && targetOverride.id == 0 && groups == 0);
 }
 
+// Who PTT calls: the console's target when set, else the channel's.
+services::dmr::Target callTarget()
+{
+    return targetOverride.id != 0 ? targetOverride : dmrSettings.contact;
+}
+
 void endCall(const char *why)
 {
     // The gap between overs counts from the call's end, also when it ends
@@ -463,6 +476,8 @@ void dmrReceive()
     timingFound = false;
     updateActivity();
     timingSeen = false;
+    inbound.reset();
+    burstColourCode = NoColourCode;
     if (system::calibration() == nullptr) {
         logDmr("receive refused: no calibration loaded");
         return;
@@ -496,6 +511,11 @@ void onDmrEvent(const services::dmr::Event &e)
     switch (e.kind) {
     case Kind::SlotFound:
         roam::slotTiming();
+        // Before the timing is verified, the slot numbers may still be the
+        // wrong way round.
+        if (e.baseStation && (timingFound || e.verified) && e.nextSlot == dmrSettings.slot) {
+            inbound.report(e.inboundBusy);
+        }
         log::debug("dmr") << "timing: " << (e.baseStation ? "repeater" : "direct") << (e.verified ? ", verified" : "")
                           << (e.inverted ? ", inverted" : "") << (e.inboundBusy ? ", busy" : "") << ", next slot "
                           << e.nextSlot;
@@ -527,12 +547,21 @@ void onDmrEvent(const services::dmr::Event &e)
             log::debug("dmr") << "burst " << lib::hex(e.raw, 2) << ", colour code " << e.colourCode << ", "
                               << fm->status().rssiDbm << " dBm: " << bytes.view();
         }
+        // Anything but the repeater's idle fill and a call's end is someone
+        // on the air, decoded or not: our hang time is over.
+        if (e.voice || (e.type != DataType::Idle && e.type != DataType::TerminatorWithLc)) {
+            inbound.otherCallHeard();
+        }
         // Only the channel's colour code carries calls for us; a weak
         // burst can also come with a wrong one.
         if (!lc || e.colourCode != dmrSettings.colourCode) {
             break;
         }
         if (!e.voice && e.type == DataType::TerminatorWithLc) {
+            // The hang time after a call for us is kept for our reply.
+            if (inCall) {
+                inbound.ourCallEnded(logic::replyTo(*lc));
+            }
             endCall("ended");
             break;
         }
@@ -579,6 +608,7 @@ void onDmrEvent(const services::dmr::Event &e)
             timingFound = false;
             updateActivity();
             timingSeen = false;
+            inbound.reset();
         }
         if (inCall && ownSlot) {
             endCall("lost");
@@ -604,6 +634,8 @@ void onDmrEvent(const services::dmr::Event &e)
             timingFound = false;
             updateActivity();
             timingSeen = false;
+            inbound.reset();
+            burstColourCode = NoColourCode;
             endCall("lost");
         }
         break;
@@ -796,6 +828,15 @@ bool pttReleasedMeanwhile()
     return false;
 }
 
+// Messages that end a search early; the call a search was for then stays
+// off the air.
+bool cutsSearch(const Message &m)
+{
+    return std::holds_alternative<PttFor>(m) || std::holds_alternative<RoamNow>(m) ||
+        std::holds_alternative<FmReceive>(m) || std::holds_alternative<DmrReceive>(m) ||
+        std::holds_alternative<FmIdle>(m) || std::holds_alternative<Restart>(m);
+}
+
 // Messages that come during a search wait for its end; a PTT change, a
 // channel change or another search end it early, as does a full wait list.
 bool searchInterrupted()
@@ -810,9 +851,7 @@ bool searchInterrupted()
             continue;
         }
         deferred[deferredCount++] = m;
-        if (std::holds_alternative<PttFor>(m) || std::holds_alternative<RoamNow>(m) ||
-            std::holds_alternative<FmReceive>(m) || std::holds_alternative<DmrReceive>(m) ||
-            std::holds_alternative<FmIdle>(m) || std::holds_alternative<Restart>(m)) {
+        if (cutsSearch(m)) {
             return true;
         }
     }
@@ -864,6 +903,29 @@ enum class CallStart : std::uint8_t
     NoRepeater, // the repeater did not answer its wake-up
 };
 
+// What is heard on the DMR channel now, for its transmit permit. Through a
+// repeater only the channel's slot is received.
+logic::ChannelUse dmrChannelUse()
+{
+    logic::ChannelUse use;
+    use.inUse = inCall || callIgnored ||
+        (dmrRepeater ? inbound.inUse(services::dmr::FullLc::voiceCall(callTarget(), 0)) : carrierHeard);
+    if (burstColourCode != NoColourCode) {
+        use.match = burstColourCode == dmrSettings.colourCode ? logic::ChannelUse::Match::Same
+                                                              : logic::ChannelUse::Match::Other;
+    }
+    return use;
+}
+
+// A call refused because the channel is in use; a call heard goes on
+// being heard.
+CallStart refusedBusy(const char *why)
+{
+    logDmrRefused(why, "Channel busy");
+    setSpeaker(inCall);
+    return CallStart::Refused;
+}
+
 // PTT went up while the call was being set up: nothing goes on the air.
 // @p retune: a wake-up left the receiver, which is tuned back.
 [[gnu::noinline]] CallStart releasedBeforeCall(bool retune)
@@ -885,15 +947,14 @@ CallStart startDigitalTransmit(services::FmChannel channel)
         logDmrRefused("outside the 2 m and 70 cm bands", "TX not allowed");
         return CallStart::Refused;
     }
-    if (inCall) {
-        logDmrRefused("the channel is busy", "Channel busy");
-        return CallStart::Refused;
+    if (!logic::transmitPermitted(transmitPermit, dmrChannelUse())) {
+        return refusedBusy("the channel is busy");
     }
     if (dmrRepeater && channel.transmitHz == fmChannel.receiveHz) {
         logDmrRefused("no repeater input frequency (fm tx <kHz>)", "No TX frequency");
         return CallStart::Refused;
     }
-    const services::dmr::Target target = targetOverride.id != 0 ? targetOverride : dmrSettings.contact;
+    const services::dmr::Target target = callTarget();
     const std::uint32_t ownId = ownDmrId();
     if (target.id == 0 && target.type != services::dmr::CallType::All) {
         logDmrRefused("no contact to call (dmr tg <id>)", "No contact");
@@ -906,13 +967,22 @@ CallStart startDigitalTransmit(services::FmChannel channel)
     callLc = services::dmr::FullLc::voiceCall(target, ownId);
     setSpeaker(false);
     // A repeater on the air without known timing yet: its timing comes
-    // soon, without a wake-up.
+    // soon. It is not woken: the radio waits for its timing or the end of
+    // its carrier.
     if (dmrRepeater && !timingFound && carrierHeard) {
-        const bool found = awaitDmrEvent(services::dmr::Event::Kind::SlotFound, FindSyncMs);
-        log::info("dmr") << "repeater on the air: timing " << (found ? "found" : "not found");
+        const os::Ticks start = os::nowMs();
+        while (!timingFound && carrierHeard && !pttReleasedMeanwhile() && os::nowMs() - start < OnAirWaitMs) {
+            awaitDmrEvent(services::dmr::Event::Kind::SlotFound, DmrCarrierPollMs);
+        }
+        log::info("dmr") << "repeater on the air: timing "
+                         << (timingFound ? "found" : carrierHeard ? "not found"
+                                                                  : "not found, carrier gone");
     }
     if (pttReleasedMeanwhile()) {
         return releasedBeforeCall(false);
+    }
+    if (dmrRepeater && !timingFound && carrierHeard) {
+        return refusedBusy("the repeater is on the air, its timing not found");
     }
     // An idle repeater is woken first, then its timing awaited.
     if (dmrRepeater && !timingFound) {
@@ -936,6 +1006,10 @@ CallStart startDigitalTransmit(services::FmChannel channel)
             receive();
             return CallStart::NoRepeater;
         }
+    }
+    // The repeater's timing reports may show its slot busy by now.
+    if (!logic::transmitPermitted(transmitPermit, dmrChannelUse())) {
+        return refusedBusy("the channel is busy");
     }
     const char *problem = fm->transmit(channel, powerLevel);
     if (problem != nullptr) {
@@ -1108,7 +1182,8 @@ void startRoamingCall()
     if (known) {
         roam::unanswered();
     }
-    if (!roam::search(roam::SearchCause::Ptt, known) || pttReleasedMeanwhile() || channelAsked.waiting()) {
+    if (!roam::search(roam::SearchCause::Ptt, known) || pttReleasedMeanwhile() || channelAsked.waiting() ||
+        std::any_of(deferred, deferred + deferredCount, cutsSearch)) {
         return;
     }
     if (startDigitalTransmit(callChannel()) == CallStart::NoRepeater) {
@@ -1145,6 +1220,16 @@ void startTransmit()
     if (!transmitAllowed(channel.transmitHz)) {
         log::warning("fm") << "PTT: " << mhz(channel.transmitHz).view() << " MHz is outside the 2 m and 70 cm bands";
         ui::post(ui::Notice{"TX not allowed"});
+        return;
+    }
+    using Match = logic::ChannelUse::Match;
+    // Without tone squelch the receive tone is not listened for: the
+    // carrier's tone is not known.
+    const Match tone = !toneSquelch() ? Match::Unknown : toneGate.open() ? Match::Same
+                                                                         : Match::Other;
+    const logic::ChannelUse use{carrierGate.heard(), tone};
+    if (!logic::transmitPermitted(transmitPermit, use)) {
+        refused("fm", "the channel is busy", "Channel busy");
         return;
     }
     setSpeaker(false);
@@ -1197,6 +1282,9 @@ void stopTransmit(const char *why)
     log::info("fm") << "transmit off (" << why << ") after " << (os::nowMs() - transmitStarted) / 100 / 10 << "."
                     << (os::nowMs() - transmitStarted) / 100 % 10 << " s";
     receive();
+    // The repeater's hang time that follows is ours: the next call to the
+    // same party may go out.
+    inbound.ourCallEnded(callLc);
 }
 
 void bringUp()
@@ -1322,6 +1410,7 @@ void applyChannel(const UseChannel &u)
     transmitTone = c.transmitTone;
     powerLevel = c.power;
     receiveOnly = c.receiveOnly;
+    transmitPermit = c.transmitPermit;
     squelchLevel = u.squelch;
     roam::useChannel(c);
     receive();
@@ -1379,6 +1468,7 @@ void handle(Message &message)
                        const services::Tone receiveTone = fmChannel.receiveTone;
                        fmChannel = services::FmChannel{r.receiveHz, r.receiveHz, r.wide, {}, {}, false};
                        dmrSettings = {};
+                       transmitPermit = services::TransmitPermit::Always;
                        roam::leave();
                        fmChannel.receiveTone = receiveTone;
                        receive();
@@ -1444,6 +1534,7 @@ void handle(Message &message)
                    [](const DmrReceive &r) {
                        fmChannel = services::FmChannel{r.receiveHz, r.receiveHz, false, {}, {}, true};
                        dmrSettings = {};
+                       transmitPermit = services::TransmitPermit::Always;
                        roam::leave();
                        dmrSettings.colourCode = r.colourCode;
                        dmrSettings.slot = r.slot == 2 ? 2 : 1;

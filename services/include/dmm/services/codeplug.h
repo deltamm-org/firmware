@@ -43,6 +43,18 @@ constexpr bool opensOnTone(SquelchMode mode)
         mode == SquelchMode::ToneOrSignalling;
 }
 
+/// When PTT may transmit while the channel is in use: on DMR, a call or
+/// the repeater's inbound channel busy on the channel's slot; on FM, a
+/// carrier. A free channel always takes PTT.
+enum class TransmitPermit : std::uint8_t
+{
+    Always,
+    ChannelFree,     // only while the channel is free
+    OtherColourCode, // DMR: also while it is in use with another colour code
+    SameColourCode,  // DMR: also while it is in use with the channel's colour code
+    MatchingTone,    // FM: also while the carrier carries the channel's receive tone
+};
+
 /// One memory channel of the codeplug.
 struct Channel
 {
@@ -57,6 +69,7 @@ struct Channel
     Tone receiveTone;
     Tone transmitTone;
     SquelchMode squelchMode = SquelchMode::Carrier;
+    TransmitPermit transmitPermit = TransmitPermit::Always;
     /// Used on digital channels.
     dmr::ChannelSettings dmr;
     /// Digital: works through whichever repeater of the roaming zone is in

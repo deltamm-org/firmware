@@ -120,3 +120,88 @@ TEST_CASE("a retune, a restart, a search, a console test or voice shaping ends a
     CHECK(endsTransmission(ChipCommand{ChipCommand::Chip::Fm, {}}));
     CHECK(endsTransmission(VoiceEnhancement{true}));
 }
+
+TEST_CASE("the transmit permit: a free channel always takes PTT, a busy one as the permit says")
+{
+    using dmm::app::radio::logic::ChannelUse;
+    using dmm::app::radio::logic::transmitPermitted;
+    using dmm::services::TransmitPermit;
+    using Match = ChannelUse::Match;
+    const ChannelUse free{};
+    const ChannelUse busySame{true, Match::Same};
+    const ChannelUse busyOther{true, Match::Other};
+    const ChannelUse busyUnknown{true, Match::Unknown};
+    for (TransmitPermit p : {TransmitPermit::Always, TransmitPermit::ChannelFree, TransmitPermit::OtherColourCode,
+             TransmitPermit::SameColourCode, TransmitPermit::MatchingTone}) {
+        CHECK(transmitPermitted(p, free));
+    }
+    CHECK(transmitPermitted(TransmitPermit::Always, busyUnknown));
+    CHECK_FALSE(transmitPermitted(TransmitPermit::ChannelFree, busySame));
+    CHECK_FALSE(transmitPermitted(TransmitPermit::ChannelFree, busyOther));
+    CHECK(transmitPermitted(TransmitPermit::OtherColourCode, busyOther));
+    CHECK_FALSE(transmitPermitted(TransmitPermit::OtherColourCode, busySame));
+    CHECK_FALSE(transmitPermitted(TransmitPermit::OtherColourCode, busyUnknown));
+    CHECK(transmitPermitted(TransmitPermit::SameColourCode, busySame));
+    CHECK_FALSE(transmitPermitted(TransmitPermit::SameColourCode, busyOther));
+    CHECK_FALSE(transmitPermitted(TransmitPermit::SameColourCode, busyUnknown));
+    CHECK(transmitPermitted(TransmitPermit::MatchingTone, busySame));
+    CHECK_FALSE(transmitPermitted(TransmitPermit::MatchingTone, busyOther));
+    CHECK_FALSE(transmitPermitted(TransmitPermit::MatchingTone, busyUnknown));
+}
+
+TEST_CASE("a repeater's inbound busy counts, except in the hang time after a call of ours to the same party")
+{
+    using dmm::services::dmr::CallType;
+    using dmm::services::dmr::FullLc;
+    using dmm::services::dmr::Target;
+    const FullLc group = FullLc::voiceCall(Target{CallType::Group, 9}, 0);
+    const FullLc otherGroup = FullLc::voiceCall(Target{CallType::Group, 8}, 0);
+    const FullLc radio = FullLc::voiceCall(Target{CallType::Private, 9}, 0);
+    dmm::app::radio::logic::InboundSlot slot;
+    CHECK_FALSE(slot.inUse(group));
+    slot.report(true);
+    CHECK(slot.inUse(group));
+    // Our call ends: the repeater keeps the slot busy for its party.
+    slot.ourCallEnded(group);
+    CHECK_FALSE(slot.inUse(group));
+    slot.report(true);
+    CHECK_FALSE(slot.inUse(group));
+    CHECK(slot.inUse(otherGroup));
+    CHECK(slot.inUse(radio));
+    // Another transmission in that hang time takes the slot.
+    slot.otherCallHeard();
+    CHECK(slot.inUse(group));
+    // The hang time ends with the slot reported free; busy again is
+    // someone else.
+    slot.ourCallEnded(group);
+    slot.report(false);
+    CHECK_FALSE(slot.inUse(group));
+    slot.report(true);
+    CHECK(slot.inUse(group));
+    slot.ourCallEnded(group);
+    slot.reset();
+    CHECK_FALSE(slot.inUse(group));
+    slot.report(true);
+    CHECK(slot.inUse(group));
+}
+
+TEST_CASE("a reply goes to the group called, or to the radio that called")
+{
+    using dmm::app::radio::logic::InboundSlot;
+    using dmm::app::radio::logic::replyTo;
+    using dmm::services::dmr::CallType;
+    using dmm::services::dmr::FullLc;
+    using dmm::services::dmr::Target;
+    InboundSlot slot;
+    slot.report(true);
+    slot.ourCallEnded(replyTo(FullLc::voiceCall(Target{CallType::Private, 7}, 5)));
+    CHECK_FALSE(slot.inUse(FullLc::voiceCall(Target{CallType::Private, 5}, 0)));
+    CHECK(slot.inUse(FullLc::voiceCall(Target{CallType::Private, 7}, 0)));
+    CHECK(slot.inUse(FullLc::voiceCall(Target{CallType::Group, 5}, 0)));
+    slot.ourCallEnded(replyTo(FullLc::voiceCall(Target{CallType::Group, 9}, 5)));
+    CHECK_FALSE(slot.inUse(FullLc::voiceCall(Target{CallType::Group, 9}, 0)));
+    CHECK(slot.inUse(FullLc::voiceCall(Target{CallType::Private, 5}, 0)));
+    // An all-call is answered as one.
+    slot.ourCallEnded(replyTo(FullLc::voiceCall(Target{CallType::All, 0}, 5)));
+    CHECK_FALSE(slot.inUse(FullLc::voiceCall(Target{CallType::All, 0}, 0)));
+}

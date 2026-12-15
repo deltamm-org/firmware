@@ -102,6 +102,28 @@ TEST_CASE("the speaker opens on the receive tone in the modes with a tone")
     CHECK(opensOnTone(SquelchMode::ToneOrSignalling));
 }
 
+TEST_CASE("the transmit permit follows the codeplug, by channel mode")
+{
+    using dmm::services::TransmitPermit;
+    auto r = sampleRecord();
+    const auto permit = [&](unsigned mode, unsigned stored) {
+        r[8] = static_cast<std::uint8_t>((r[8] & ~3u) | mode);
+        r[0x1A] = static_cast<std::uint8_t>(stored | 0x30); // optional signalling above it
+        return dmm::services::decodeChannel(r)->transmitPermit;
+    };
+    CHECK(permit(0, 0) == TransmitPermit::Always);
+    CHECK(permit(0, 1) == TransmitPermit::MatchingTone);
+    CHECK(permit(0, 2) == TransmitPermit::ChannelFree);
+    CHECK(permit(0, 3) == TransmitPermit::Always);
+    CHECK(permit(2, 2) == TransmitPermit::ChannelFree); // analog, digital heard too
+    CHECK(permit(1, 0) == TransmitPermit::Always);
+    CHECK(permit(1, 1) == TransmitPermit::ChannelFree);
+    CHECK(permit(1, 2) == TransmitPermit::OtherColourCode);
+    CHECK(permit(1, 3) == TransmitPermit::SameColourCode);
+    CHECK(permit(3, 1) == TransmitPermit::ChannelFree); // digital, analog heard too
+    CHECK(permit(1, 9) == TransmitPermit::Always);
+}
+
 TEST_CASE("plus offset, simplex, digital, custom tone and bad records")
 {
     auto r = sampleRecord();

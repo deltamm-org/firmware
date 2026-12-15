@@ -118,6 +118,23 @@ SquelchMode squelchMode(unsigned stored)
     }
 }
 
+// A channel's stored transmit permit (busy lock). Digital: 0 always, 1
+// channel free, 2 a different colour code, 3 the same colour code. Analog:
+// 0 always, 1 the receive tone, 2 channel free. Other values set no limit.
+TransmitPermit transmitPermit(unsigned stored, bool digital)
+{
+    switch (stored) {
+    case 1:
+        return digital ? TransmitPermit::ChannelFree : TransmitPermit::MatchingTone;
+    case 2:
+        return digital ? TransmitPermit::OtherColourCode : TransmitPermit::ChannelFree;
+    case 3:
+        return digital ? TransmitPermit::SameColourCode : TransmitPermit::Always;
+    default:
+        return TransmitPermit::Always;
+    }
+}
+
 } // namespace
 
 std::optional<Channel> decodeChannel(std::span<const std::uint8_t, 64> r)
@@ -149,6 +166,7 @@ std::optional<Channel> decodeChannel(std::span<const std::uint8_t, 64> r)
     c.receiveTone = decodeTone(r[9] & 3, r[0x0B], le16(&r[0x0E]), custom);
     c.transmitTone = decodeTone((r[9] >> 2) & 3, r[0x0A], le16(&r[0x0C]), custom);
     c.squelchMode = squelchMode((r[0x19] >> 4) & 7);
+    c.transmitPermit = transmitPermit(r[0x1A] & 0x0F, c.digital());
     c.dmr.colourCode = r[0x20] & 0x0F;
     c.dmr.slot = (r[0x21] & 1) != 0 ? 2 : 1;
     c.dmr.groupList = r[0x1C];
