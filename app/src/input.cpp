@@ -83,7 +83,13 @@ void inputMain(void *)
             if (e.type != KeyDebouncer::EventType::Repeat) {
                 log::info("input") << "key " << keyName(e.key) << " " << eventName(e.type);
             }
-            ui::post(ui::KeyEvent{e.key, e.type});
+            // A PTT release must reach the ui, which passes it on to the
+            // radio: it waits for room in a full inbox.
+            if (e.key == Key::Ptt && e.type == KeyDebouncer::EventType::Release) {
+                ui::postWaiting(ui::KeyEvent{e.key, e.type});
+            } else {
+                ui::post(ui::KeyEvent{e.key, e.type});
+            }
         });
         if (debouncer.pressed() != before) {
             system::noteActivity();

@@ -5,6 +5,7 @@
 
 #include "audio.h"
 #include "radio_internal.h"
+#include "radio_logic.h"
 #include "roaming.h"
 #include "system.h"
 #include "ui.h"
@@ -43,6 +44,13 @@ void withBaseband(F &&f)
 // with an interrupt on top and a margin.
 os::Task<768> radioTask;
 os::Queue<Message, 8> inbox;
+// What the UI asks for, as its latest state: the PTT key and the channel.
+logic::PttKey pttKey;
+logic::Latest<UseChannel> channelAsked;
+// A nudge waits in the inbox; one is enough.
+std::atomic<bool> nudged{false};
+// The channel taken from channelAsked, kept off the task's stack.
+UseChannel channelTaken;
 // What the radio does on the air, kept for other tasks.
 std::atomic<Activity> airActivity{Activity::Idle};
 // A carrier on the channel's own frequency, for the green LED.
@@ -114,6 +122,15 @@ services::BatterySaver saver;
 // A console PTT that releases itself.
 bool pttTimed = false;
 os::Ticks pttReleaseAt = 0;
+// Who asks for the call being set up: the PTT key, the console's timed
+// PTT, or nobody.
+enum class CallBy : std::uint8_t
+{
+    Nobody,
+    Key,
+    Console,
+};
+CallBy callBy = CallBy::Nobody;
 // Messages that came during a search, handled after it.
 Message deferred[4];
 std::size_t deferredCount = 0;
@@ -764,40 +781,48 @@ void dropStaleReports(os::Ticks ms)
     }
 }
 
-// Messages that come during a search wait for its end; PTT, a channel
-// change or another search end it early, as does a full wait list.
+// The call being set up is no longer asked for: its PTT went up, or the
+// console's timed PTT ran out. Nothing may go on the air for it then.
+bool pttReleasedMeanwhile()
+{
+    switch (callBy) {
+    case CallBy::Key:
+        return pttKey.released();
+    case CallBy::Console:
+        return static_cast<std::int32_t>(os::nowMs() - pttReleaseAt) >= 0;
+    case CallBy::Nobody:
+        break;
+    }
+    return false;
+}
+
+// Messages that come during a search wait for its end; a PTT change, a
+// channel change or another search end it early, as does a full wait list.
 bool searchInterrupted()
 {
+    if (pttKey.changed() || pttReleasedMeanwhile() || channelAsked.waiting()) {
+        return true;
+    }
     Message m;
     while (deferredCount < std::size(deferred) && inbox.receive(m, 0)) {
+        if (std::holds_alternative<Nudge>(m)) {
+            nudged.store(false);
+            continue;
+        }
         deferred[deferredCount++] = m;
-        if (std::holds_alternative<Ptt>(m) || std::holds_alternative<PttFor>(m) || std::holds_alternative<UseChannel>(m) ||
-            std::holds_alternative<RoamNow>(m) || std::holds_alternative<FmReceive>(m) ||
-            std::holds_alternative<DmrReceive>(m) || std::holds_alternative<FmIdle>(m) ||
-            std::holds_alternative<Restart>(m)) {
+        if (std::holds_alternative<PttFor>(m) || std::holds_alternative<RoamNow>(m) ||
+            std::holds_alternative<FmReceive>(m) || std::holds_alternative<DmrReceive>(m) ||
+            std::holds_alternative<FmIdle>(m) || std::holds_alternative<Restart>(m)) {
             return true;
         }
     }
-    return deferredCount == std::size(deferred);
+    return deferredCount == std::size(deferred) || pttKey.changed() || channelAsked.waiting();
 }
 
 bool canRoam()
 {
-    return !transmitting && !inCall && deferredCount == 0 && fm->receiving();
-}
-
-// PTT went up while a search ran, or the console's timed PTT ran out.
-bool pttReleasedMeanwhile()
-{
-    if (pttTimed && static_cast<std::int32_t>(os::nowMs() - pttReleaseAt) >= 0) {
-        return true;
-    }
-    for (std::size_t i = 0; i < deferredCount; ++i) {
-        if (const Ptt *p = std::get_if<Ptt>(&deferred[i]); p != nullptr && !p->down) {
-            return true;
-        }
-    }
-    return false;
+    return !transmitting && !inCall && deferredCount == 0 && !pttKey.changed() && !channelAsked.waiting() &&
+        fm->receiving();
 }
 
 [[gnu::noinline]] void logWakeTry(int attempt, bool sent, bool slow, bool answered)
@@ -839,6 +864,17 @@ enum class CallStart : std::uint8_t
     NoRepeater, // the repeater did not answer its wake-up
 };
 
+// PTT went up while the call was being set up: nothing goes on the air.
+// @p retune: a wake-up left the receiver, which is tuned back.
+[[gnu::noinline]] CallStart releasedBeforeCall(bool retune)
+{
+    log::info("dmr") << "PTT: released before the call started";
+    if (retune) {
+        receive();
+    }
+    return CallStart::Refused;
+}
+
 CallStart startDigitalTransmit(services::FmChannel channel)
 {
     if (!HasBaseband) {
@@ -875,10 +911,16 @@ CallStart startDigitalTransmit(services::FmChannel channel)
         const bool found = awaitDmrEvent(services::dmr::Event::Kind::SlotFound, FindSyncMs);
         log::info("dmr") << "repeater on the air: timing " << (found ? "found" : "not found");
     }
+    if (pttReleasedMeanwhile()) {
+        return releasedBeforeCall(false);
+    }
     // An idle repeater is woken first, then its timing awaited.
     if (dmrRepeater && !timingFound) {
         const char *problem = nullptr;
         const Wake w = wakeRepeater(RepeaterWakeTries, problem);
+        if (pttReleasedMeanwhile()) {
+            return releasedBeforeCall(w != Wake::Answered);
+        }
         if (w == Wake::Refused) {
             logDmrRefused(problem, "TX refused");
             receive();
@@ -998,7 +1040,7 @@ Wake wakeRepeater(int tries, const char *&problem)
     bool answered = false;
     problem = nullptr;
     withBaseband([&](auto &b) {
-        for (int t = 0; t < tries && !answered; ++t) {
+        for (int t = 0; t < tries && !answered && !pttReleasedMeanwhile(); ++t) {
             problem = fm->transmit(wake, powerLevel);
             if (problem != nullptr) {
                 fm->endTransmit();
@@ -1021,7 +1063,10 @@ Wake wakeRepeater(int tries, const char *&problem)
     if (answered) {
         return Wake::Answered;
     }
-    return problem != nullptr ? Wake::Refused : Wake::NoAnswer;
+    if (problem != nullptr) {
+        return Wake::Refused;
+    }
+    return pttReleasedMeanwhile() ? Wake::Stopped : Wake::NoAnswer;
 }
 
 services::roaming::LevelMean readLevel()
@@ -1063,7 +1108,7 @@ void startRoamingCall()
     if (known) {
         roam::unanswered();
     }
-    if (!roam::search(roam::SearchCause::Ptt, known) || pttReleasedMeanwhile()) {
+    if (!roam::search(roam::SearchCause::Ptt, known) || pttReleasedMeanwhile() || channelAsked.waiting()) {
         return;
     }
     if (startDigitalTransmit(callChannel()) == CallStart::NoRepeater) {
@@ -1246,21 +1291,73 @@ void saveStep()
     }
 }
 
+// Every command finds the receiver awake.
+void endSave()
+{
+    if (!saver.active()) {
+        return;
+    }
+    if (fm->receiverAsleep()) {
+        fm->wakeReceiver();
+    }
+    saver.reset();
+    log::info("power") << "battery save ended after " << saver.cycles() << " sleeps so far";
+}
+
+void applyChannel(const UseChannel &u)
+{
+    endSave();
+    if (transmitting) {
+        stopTransmit("channel change");
+    }
+    const services::Channel &c = u.channel;
+    const bool toneSquelch = services::opensOnTone(c.squelchMode) && c.analog();
+    fmChannel = services::FmChannel{c.receiveHz, c.transmitHz, c.wide && c.analog(),
+        toneSquelch ? c.receiveTone : services::Tone{}, c.analog() ? c.transmitTone : services::Tone{}, c.digital()};
+    dmrSettings = c.dmr;
+    // A digital channel works through a repeater when it receives and
+    // transmits on different frequencies.
+    dmrRepeater = c.receiveHz != c.transmitHz;
+    transmitHz = c.transmitHz;
+    transmitTone = c.transmitTone;
+    powerLevel = c.power;
+    receiveOnly = c.receiveOnly;
+    squelchLevel = u.squelch;
+    roam::useChannel(c);
+    receive();
+    roam::show(false);
+}
+
+// Acts on the PTT key's latest state.
+void followPtt()
+{
+    switch (pttKey.next()) {
+    case logic::PttKey::Action::None:
+        return;
+    case logic::PttKey::Action::Stop:
+        stopTransmit("PTT released");
+        return;
+    case logic::PttKey::Action::Start:
+        break;
+    }
+    endSave();
+    if (!chipsReady.load()) {
+        log::info("radio") << "PTT: not ready yet";
+        return;
+    }
+    callBy = CallBy::Key;
+    startTransmit();
+    callBy = CallBy::Nobody;
+}
+
 void handle(Message &message)
 {
-    // Every command finds the receiver awake; battery save's own messages
-    // leave it as it is.
-    const bool saveMessage =
-        std::get_if<BatterySave>(&message) != nullptr || std::get_if<BatterySaveStatus>(&message) != nullptr;
-    if (saver.active() && !saveMessage) {
-        if (fm->receiverAsleep()) {
-            fm->wakeReceiver();
-        }
-        saver.reset();
-        log::info("power") << "battery save ended after " << saver.cycles() << " sleeps so far";
+    // Battery save's own messages leave the receiver as it is.
+    if (std::get_if<BatterySave>(&message) == nullptr && std::get_if<BatterySaveStatus>(&message) == nullptr) {
+        endSave();
     }
-    // Anything but PTT itself ends a transmission first.
-    if (transmitting && std::get_if<Ptt>(&message) == nullptr) {
+    // Anything but a nudge ends a transmission first.
+    if (transmitting && std::get_if<Nudge>(&message) == nullptr) {
         stopTransmit("another command");
     }
     lib::visit(lib::Overload{
@@ -1310,19 +1407,11 @@ void handle(Message &message)
                        log::info("radio") << "console PTT for " << p.ms << " ms";
                        pttReleaseAt = os::nowMs() + p.ms;
                        pttTimed = true;
+                       callBy = CallBy::Console;
                        startTransmit();
+                       callBy = CallBy::Nobody;
                    },
-                   [](const Ptt &p) {
-                       if (p.down && !chipsReady.load()) {
-                           log::info("radio") << "PTT: not ready yet";
-                           return;
-                       }
-                       if (p.down) {
-                           startTransmit();
-                       } else {
-                           stopTransmit("PTT released");
-                       }
-                   },
+                   [](const Nudge &) {},
                    [](const FmTransmitFrequency &f) {
                        transmitHz = f.hz;
                        log::info("fm") << "transmit on "
@@ -1377,25 +1466,6 @@ void handle(Message &message)
                    [](const DmrOwnId &o) {
                        ownIdOverride = o.id;
                        log::info("dmr") << "own ID " << o.id << (o.id == 0 ? " (the channel's)" : "");
-                   },
-                   [](const UseChannel &u) {
-                       const services::Channel &c = u.channel;
-                       const bool toneSquelch = services::opensOnTone(c.squelchMode) && c.analog();
-                       fmChannel = services::FmChannel{c.receiveHz, c.transmitHz, c.wide && c.analog(),
-                           toneSquelch ? c.receiveTone : services::Tone{}, c.analog() ? c.transmitTone : services::Tone{},
-                           c.digital()};
-                       dmrSettings = c.dmr;
-                       // A digital channel works through a repeater when it
-                       // receives and transmits on different frequencies.
-                       dmrRepeater = c.receiveHz != c.transmitHz;
-                       transmitHz = c.transmitHz;
-                       transmitTone = c.transmitTone;
-                       powerLevel = c.power;
-                       receiveOnly = c.receiveOnly;
-                       squelchLevel = u.squelch;
-                       roam::useChannel(c);
-                       receive();
-                       roam::show(false);
                    },
                    [](const RoamNow &) { roam::searchNow(); },
                    [](const RoamAutomatic &r) { roam::setAutomatic(r.on); },
@@ -1454,14 +1524,29 @@ void radioMain(void *)
             wait = left > 0 ? static_cast<os::Ticks>(left) : 0;
         }
         Message m;
+        bool got = false;
         if (deferredCount > 0) {
             m = deferred[0];
             std::move(deferred + 1, deferred + deferredCount, deferred);
             --deferredCount;
-            handle(m);
-        } else if (inbox.receive(m, wait)) {
+            got = true;
+        } else {
+            got = inbox.receive(m, wait);
+        }
+        // A nudge is cleared before the state it points at is read: a change
+        // made from here on posts a new one.
+        if (got && std::holds_alternative<Nudge>(m)) {
+            nudged.store(false);
+        }
+        // The channel asked for before the message: what the UI posts
+        // after a channel change finds that channel in use.
+        if (channelAsked.take(channelTaken)) {
+            applyChannel(channelTaken);
+        }
+        if (got) {
             handle(m);
         }
+        followPtt();
         if (pttTimed && static_cast<std::int32_t>(os::nowMs() - pttReleaseAt) >= 0) {
             pttTimed = false;
             stopTransmit("console PTT time");
@@ -1549,6 +1634,35 @@ bool ready()
 bool post(const Message &message)
 {
     return fm != nullptr && inbox.send(message);
+}
+
+namespace {
+
+// Wakes the radio task to look at the PTT key and the channel. A nudge
+// that finds the inbox full is not needed: the task looks on every turn.
+void nudge()
+{
+    if (fm != nullptr && !nudged.exchange(true) && !inbox.send(Nudge{})) {
+        nudged.store(false);
+    }
+}
+
+} // namespace
+
+void setPtt(bool down)
+{
+    if (down) {
+        pttKey.press();
+    } else {
+        pttKey.release();
+    }
+    nudge();
+}
+
+void useChannel(const UseChannel &use)
+{
+    channelAsked.set(use);
+    nudge();
 }
 
 } // namespace dmm::app::radio

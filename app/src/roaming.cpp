@@ -233,15 +233,18 @@ struct Probe
 {
     bool answered = false;
     bool woken = false;
-    int rssiDbm = 0; // the level read
-    int levelDb = 0; // its level in the heard list since, above the floor
+    bool stopped = false; // PTT went up during the wake-up: nothing learnt
+    int rssiDbm = 0;      // the level read
+    int levelDb = 0;      // its level in the heard list since, above the floor
 };
 
 [[gnu::noinline]] void logProbe(int i, const Probe &p)
 {
-    log::info("roam") << "repeater " << i + 1 << ", " << mhz(tunedHz()).view() << " MHz: "
-                      << (!p.answered ? "no answer" : p.woken ? "answered the wake-up"
-                                                              : "on the air");
+    const char *what = p.stopped ? "wake-up stopped, PTT up"
+        : !p.answered            ? "no answer"
+        : p.woken                ? "answered the wake-up"
+                                 : "on the air";
+    log::info("roam") << "repeater " << i + 1 << ", " << mhz(tunedHz()).view() << " MHz: " << what;
     if (p.answered) {
         log::info("roam") << "repeater " << i + 1 << " heard at " << p.rssiDbm << " dBm, level "
                           << p.levelDb + floorAt(i) << " dBm";
@@ -260,7 +263,9 @@ struct Probe
     p.woken = !p.answered && ownDmrId() != 0 && transmitAllowed(siteAt(i).transmitHz);
     if (p.woken) {
         const char *problem = nullptr;
-        p.answered = wakeRepeater(tries, problem) == Wake::Answered;
+        const Wake w = wakeRepeater(tries, problem);
+        p.answered = w == Wake::Answered;
+        p.stopped = w == Wake::Stopped;
     }
     if (p.answered) {
         // One reading varies by a few dB from one transmission to the next:
@@ -346,18 +351,23 @@ lib::StaticString<12> seconds(std::uint32_t ms)
     roaming::Pick pick(Levels.usableDb);
     std::size_t tried = 0;
     bool done = false;
+    bool stopped = false;
     while (tried < n && !done && !searchInterrupted()) {
         const int i = order[tried++];
         // The repeater in use gets the wake-ups a call would give it; each
         // of the others one, so that a search keys as few as it can.
         const Probe p = probe(i, i == site ? RepeaterWakeTries : 1);
+        stopped = p.stopped;
+        if (stopped) {
+            break;
+        }
         if (i == site && p.woken && !p.answered) {
             unanswered();
         }
         done = pick.tried(i, p.answered, p.levelDb);
     }
     const int best = pick.chosen();
-    const bool complete = done || tried == n;
+    const bool complete = !stopped && (done || tried == n);
     logSearchEnd(best, complete);
     if (best < 0 && complete) {
         ui::post(ui::Notice{"No repeater answered"});
