@@ -145,6 +145,10 @@ public:
     bool nextEvent(dmr::Event &event);
     /// False unless the digital reception is set up and the chip took it.
     bool searchSlot(int slot);
+    /// False unless the digital reception is set up and the chip took it.
+    bool stopListening();
+    /// False unless the digital reception is set up and the chip took it.
+    bool listenAgain();
     bool startDigitalCall(const dmr::ChannelSettings &settings, const dmr::FullLc &lc, std::uint32_t transmitHz, bool timed,
         PowerLevel level);
     bool endDigitalCall(const dmr::ChannelSettings &settings, const dmr::FullLc &lc);
@@ -173,6 +177,8 @@ private:
     void sendTransmitTrims(std::uint32_t transmitHz, PowerLevel level);
     /// Tells the chip the carrier is gone, then puts it in transmit mode.
     bool leaveReceive();
+    /// The carrier ready value for this board's demodulator.
+    std::uint8_t carrierReady() const;
     bool enterTransmit();
     /// The codec's values for the volume step; the lowest one's when muted.
     const Audio::SpeakerLevel &speakerLevel() const;
