@@ -87,6 +87,21 @@ public:
         m_lock.unlock();
     }
 
+    /// Sets @p value; when one is still waiting, @p combine(waiting, value)
+    /// sets the waiting one to @p value instead, keeping what it must keep.
+    template <typename Combine>
+    void set(const T &value, Combine combine)
+    {
+        m_lock.lock();
+        if (m_waiting.load()) {
+            combine(m_value, value);
+        } else {
+            m_value = value;
+        }
+        m_waiting.store(true);
+        m_lock.unlock();
+    }
+
     /// The value set since the last take, if any.
     bool take(T &out)
     {

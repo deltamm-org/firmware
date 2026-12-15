@@ -161,6 +161,8 @@ struct UseChannel
 {
     services::Channel channel;
     std::uint8_t squelch;
+    /// The user chose the channel; false when only its settings changed.
+    bool chosen = true;
 };
 /// Looks for the best repeater of the roaming zone now.
 struct RoamNow
@@ -216,7 +218,9 @@ bool post(const Message &message);
 void setPtt(bool down);
 
 /// The channel to work on. The radio task takes the latest one set: a
-/// newer channel replaces one it has not taken yet. Any task may call it.
+/// newer channel replaces one it has not taken yet, but a channel the user
+/// chose stays chosen through settings changes posted over it. Any task may
+/// call it.
 void useChannel(const UseChannel &use);
 
 /// What the radio is doing on the air, for the status LEDs.
@@ -255,6 +259,7 @@ struct RoamingView
     bool roaming = false; // a roaming channel is in use
     bool searching = false;
     int site = -1; // the repeater in use, -1 for none
+    int own = -1;  // the channel's own repeater, -1 when it is none of the zone's
     services::roaming::Health health = services::roaming::Health::NotHeard;
     std::uint8_t count = 0;
     // The repeater in use first, also when nothing was heard of it yet

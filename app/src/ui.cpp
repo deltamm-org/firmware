@@ -528,11 +528,13 @@ lib::StaticString<12> roamStateText(const radio::RoamingView &v)
     return t;
 }
 // Fills @p list with what roaming knows: the state of the repeater in
-// use, the site search running in the background, then each repeater heard
-// by its name with its level while current and the age of that level, the
-// one in use marked, and a row that searches now. The cursor stays on the same row.
+// use, whether that is the channel's own, the site search running in the
+// background, then each repeater heard by its name with its level while
+// current and the age of that level, the one in use marked, and a row that
+// searches now. The cursor stays on the same row.
 constexpr std::uint8_t SearchNowRow = 0xFF;
 constexpr std::uint8_t SiteSearchRow = 0xFE;
+constexpr std::uint8_t OwnRow = 0xFD;
 void fillRoamStatus(ListPicker &list)
 {
     radio::RoamingView &v = roamView;
@@ -540,6 +542,14 @@ void fillRoamStatus(ListPicker &list)
     const std::uint8_t at = list.empty() ? 0 : list.chosen();
     list.open("Roaming");
     list.add(0, "In use", roamStateText(v).view());
+    if (v.roaming) {
+        // "None": the channel's own frequencies are none of the zone's.
+        std::string_view own = "None";
+        if (v.own >= 0) {
+            own = v.own == v.site ? "In use" : "Not used";
+        }
+        list.add(OwnRow, "Own repeater", own);
+    }
     if (v.roaming && !v.searching && v.bursts != services::roaming::Listening::Bursts::None) {
         lib::StaticString<10> when;
         if (v.bursts == services::roaming::Listening::Bursts::Now) {
@@ -1204,9 +1214,10 @@ void uiMain(void *)
             settingsStore->keepChannel(channels->channelIndex(), menu::channelValues(item, menuSettings()), os::nowMs());
         }
     };
-    // The channel in use to the radio task; @p keepPlace keeps the zone and
-    // the channel's place in it.
-    auto useChannel = [&](bool keepPlace = true) {
+    // The channel in use to the radio task. @p chosen: the user chose it, so
+    // the zone and the channel's place in it are kept; false when only its
+    // settings changed.
+    auto useChannel = [&](bool chosen = true) {
         if (channels == nullptr || !channels->current()) {
             return;
         }
@@ -1218,11 +1229,11 @@ void uiMain(void *)
         }
         radio::setReceiveGroups(std::span(groups, n));
         heard.shown = false;
-        radio::useChannel(radio::UseChannel{c, channels->squelch()});
+        radio::useChannel(radio::UseChannel{c, channels->squelch(), chosen});
         if (view == View::Standby) {
             redrawView();
         }
-        if (keepPlace && settingsStore != nullptr && !channels->vfoMode()) {
+        if (chosen && settingsStore != nullptr && !channels->vfoMode()) {
             settingsStore->keepZone(channels->sideB(), channels->zone(),
                 static_cast<std::uint16_t>(channels->position() - 1), os::nowMs());
         }

@@ -58,9 +58,11 @@ talkgroup), time slot and colour code. Turn roaming on for it (QDMR:
 `roaming` set to the default zone, which is QDMR's default for a digital
 channel; in the CPS, the channel's roaming option left on).
 
-The channel's own frequency is used only until a repeater is in use.
-Setting it to one of the roaming zone's pairs, such as your local
-repeater's, is a good choice: the radio then starts there.
+Choosing the channel puts its own repeater in use: its frequencies and
+colour code. Set them to one of the roaming zone's pairs, such as your
+local repeater's, so that roaming knows that repeater; a channel whose
+pair is not in the roaming zone works on its own frequencies until a
+search or auto roaming moves it.
 
 A talkgroup that you use on both time slots, for example one that some
 repeaters carry on slot 1 and others on slot 2, needs two channels: the
@@ -157,9 +159,13 @@ settings:
 
 ## Using roaming
 
-- **Changing talkgroup:** turn the knob or pick another channel. The
-  repeater in use stays; the new channel's talkgroup and slot apply at
-  once, without a search.
+- **Changing talkgroup:** turn the knob or pick another channel. A
+  channel of the same repeater (the same pair and colour code) keeps the
+  repeater in use; its talkgroup and slot apply at once, without a
+  search. A channel of another repeater, or one chosen after a channel
+  that does not roam, starts on its own repeater; from there auto
+  roaming, when on, moves as usual. Changing a channel's settings in the
+  menu keeps the repeater in use.
 - **The working screen** shows `DMR ROAMING`, and under the channel name
   the pair in use: its frequency, the slot, the colour code and the
   roaming channel's name. While the radio looks for a repeater, the line
@@ -188,7 +194,9 @@ settings:
   zone** picks another of the codeplug's roaming zones; the pair in use
   stays in use when the new roaming zone has it. Both are written to the
   codeplug (`docs/settings-storage.md`). **Status** shows the state of
-  the pair in use, then each pair heard by its roaming channel's name,
+  the pair in use, whether that is the channel's own (`Own repeater`:
+  `In use`, `Not used`, or `None` when the channel's pair is not in the
+  roaming zone), then each pair heard by its roaming channel's name,
   with its level and how long ago, a pointer marking the one in use; on
   an FM channel it reads `DMR only`.
 - On an FM channel the key says `Not roaming`.
@@ -200,5 +208,5 @@ settings:
 - Each search wakes quiet repeaters with a short transmission at the
   channel's power, so it uses a little battery and air time; a search
   over many pairs takes a few seconds.
-- The repeater in use is shared by all roaming channels, and the radio
-  starts again from the channel's own frequency after a restart.
+- The repeater in use is shared by the roaming channels of one repeater;
+  the radio starts again from the channel's own repeater after a restart.
