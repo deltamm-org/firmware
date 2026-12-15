@@ -95,7 +95,9 @@ urgent.
 
 Messages are small `std::variant`s of plain structs. Commands go down
 (`ui → radio`), events go up (`radio → ui`). No task shares mutable state
-with another.
+with another, apart from the PTT key and the channel in use: the ui sets
+the latest of each and the radio task acts on it, so a quick tap is not
+replayed and a release or a channel change is never lost to a full queue.
 
 Safety rules that the structure enforces:
 

@@ -92,10 +92,10 @@ struct BatterySaveStatus
 struct FmStatus
 {
 };
-/// The PTT key went down (transmit) or up (back to receive).
-struct Ptt
+/// The PTT key or the channel in use changed (setPtt(), useChannel()):
+/// makes the radio task look at once.
+struct Nudge
 {
-    bool down;
 };
 /// PTT down for @c ms, then up again, from the radio task itself; for
 /// console tests that must end even when the link drops while transmitting.
@@ -137,8 +137,6 @@ struct FmTransmitAudio
     };
     Route route;
 };
-/// Works on @c channel from now on: receive, and transmit on PTT, with its
-/// frequencies, width, tone and power. @c squelch is 0..5.
 /// Receive DMR at @c receiveHz on colour code @c colourCode, slot 1 or 2
 /// through a repeater, or both slots direct (@c slot 0).
 struct DmrReceive
@@ -157,6 +155,8 @@ struct DmrOwnId
 {
     std::uint32_t id;
 };
+/// Works on @c channel from now on: receive, and transmit on PTT, with its
+/// frequencies, width, tone and power. @c squelch is 0..5.
 struct UseChannel
 {
     services::Channel channel;
@@ -200,7 +200,7 @@ struct GpsPower
     bool on;
 };
 
-using Message = std::variant<Info, Restart, ChipTone, SpeakerVolume, ChipCommand, Microphone, FmReceive, FmIdle, FmSquelch, FmStatus, Ptt, PttFor, FmTransmitFrequency, FmTone, FmPower, FmTimeout, FmTransmitAudio, DmrReceive, DmrTarget, DmrOwnId, UseChannel, RoamNow, RoamingSetup, RoamStatus, RoamUse, RoamForget, RoamAutomatic, BatterySave, BatterySaveStatus, VoiceEnhancement, FmMicrophoneLevel, GpsPower>;
+using Message = std::variant<Info, Restart, ChipTone, SpeakerVolume, ChipCommand, Microphone, FmReceive, FmIdle, FmSquelch, FmStatus, Nudge, PttFor, FmTransmitFrequency, FmTone, FmPower, FmTimeout, FmTransmitAudio, DmrReceive, DmrTarget, DmrOwnId, RoamNow, RoamingSetup, RoamStatus, RoamUse, RoamForget, RoamAutomatic, BatterySave, BatterySaveStatus, VoiceEnhancement, FmMicrophoneLevel, GpsPower>;
 
 /// Starts the radio task, which owns @p fm and @p baseband (nullptr on a
 /// board without one) and brings them up.
@@ -209,6 +209,15 @@ void start(board::Fm &fm, board::Baseband *baseband);
 /// Queues a message for the radio task; false when the queue is full or
 /// the task has not started.
 bool post(const Message &message);
+
+/// The PTT key went down (transmit) or up (back to receive). The radio task
+/// follows the key's latest state: a press released before it acts never
+/// transmits, and a release is never lost. Any task may call it.
+void setPtt(bool down);
+
+/// The channel to work on. The radio task takes the latest one set: a
+/// newer channel replaces one it has not taken yet. Any task may call it.
+void useChannel(const UseChannel &use);
 
 /// What the radio is doing on the air, for the status LEDs.
 enum class Activity : std::uint8_t

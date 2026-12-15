@@ -173,4 +173,9 @@ void start(services::Display &display, services::CodeplugSource *codeplug, const
 /// is no display.
 bool post(const Message &message);
 
+/// Queues a message that must not be lost, such as a PTT release: waits for
+/// room while the queue is full. False only when there is no display or the
+/// tasks are stopping.
+bool postWaiting(const Message &message);
+
 } // namespace dmm::app::ui

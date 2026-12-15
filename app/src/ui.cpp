@@ -1218,7 +1218,7 @@ void uiMain(void *)
         }
         radio::setReceiveGroups(std::span(groups, n));
         heard.shown = false;
-        radio::post(radio::UseChannel{c, channels->squelch()});
+        radio::useChannel(radio::UseChannel{c, channels->squelch()});
         if (view == View::Standby) {
             redrawView();
         }
@@ -1668,7 +1668,7 @@ void uiMain(void *)
                                        const bool down = e.type == Type::Press;
                                        const Verdict v = keyLock.ptt(down, lockContext());
                                        if (v == Verdict::Pass) {
-                                           radio::post(radio::Ptt{down});
+                                           radio::setPtt(down);
                                        } else {
                                            log::info("ui") << "PTT refused: keys locked";
                                            onLockVerdict(v);
@@ -2040,6 +2040,17 @@ bool post(const Message &message)
         return false;
     }
     return inbox.send(message);
+}
+
+bool postWaiting(const Message &message)
+{
+    constexpr os::Ticks WaitStepMs = 50;
+    while (display != nullptr && !os::stopRequested()) {
+        if (inbox.send(message, WaitStepMs)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 } // namespace dmm::app::ui
