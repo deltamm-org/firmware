@@ -14,6 +14,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <vector>
 
 using dmm::drivers::storage::SpiNand;
@@ -115,6 +116,13 @@ struct Radio
         REQUIRE(dmm::services::readable(codeplug.read(address, std::span(&b, 1))));
         return b;
     }
+
+    std::array<std::uint8_t, 0x40> channelBytes(std::uint16_t index)
+    {
+        std::array<std::uint8_t, 0x40> b{};
+        REQUIRE(dmm::services::readable(codeplug.read(Channels + index * 0x40u, b)));
+        return b;
+    }
 };
 
 // Redoes @p r's checksum after a change.
@@ -203,7 +211,7 @@ TEST_CASE("settings store: zone, channel and preferences go out in one write, in
     r.store.keepZone(true, 3, 5, 0);
     r.store.keepSettings(s, 0);
     r.store.keepPreferences(p, 0);
-    r.store.keepChannel(1, PowerLevel::High, SquelchMode::Tone, 0);
+    r.store.keepChannel(1, {PowerLevel::High, SquelchMode::Tone}, 0);
     r.store.keepZone(false, 4, 2, 0);
     CHECK(r.store.flush(D878Uv2SettingsStore::QuietMs) == SaveResult::Saved);
     REQUIRE(r.writes.size() == 1);
@@ -230,9 +238,9 @@ TEST_CASE("settings store: zone, channel and preferences go out in one write, in
 TEST_CASE("settings store: changes on several channels are kept and written together")
 {
     Radio r;
-    r.store.keepChannel(0, PowerLevel::Mid, SquelchMode::Carrier, 0);
-    r.store.keepChannel(1, PowerLevel::Turbo, SquelchMode::Tone, 10);
-    r.store.keepChannel(0, PowerLevel::High, SquelchMode::Carrier, 20);
+    r.store.keepChannel(0, {PowerLevel::Mid, SquelchMode::Carrier}, 0);
+    r.store.keepChannel(1, {PowerLevel::Turbo, SquelchMode::Tone}, 10);
+    r.store.keepChannel(0, {PowerLevel::High, SquelchMode::Carrier}, 20);
     CHECK(r.writes.empty());
     CHECK(r.store.flush(20 + D878Uv2SettingsStore::QuietMs) == SaveResult::Saved);
     REQUIRE(r.writes.size() == 1);
@@ -245,10 +253,10 @@ TEST_CASE("settings store: changes on several channels are kept and written toge
 TEST_CASE("settings store: a channel's values stay kept through a refused write and a channel change")
 {
     Radio r;
-    r.store.keepChannel(0, PowerLevel::High, SquelchMode::Carrier, 0);
+    r.store.keepChannel(0, {PowerLevel::High, SquelchMode::Carrier}, 0);
     r.answer = SaveResult::Busy;
     CHECK(r.store.flush(D878Uv2SettingsStore::QuietMs) == SaveResult::Busy);
-    r.store.keepChannel(1, PowerLevel::Turbo, SquelchMode::Tone, 4000);
+    r.store.keepChannel(1, {PowerLevel::Turbo, SquelchMode::Tone}, 4000);
     CHECK(r.store.flush(4000 + D878Uv2SettingsStore::QuietMs) == SaveResult::Busy);
     CHECK(r.store.pending());
     r.answer = SaveResult::Saved;
@@ -263,10 +271,10 @@ TEST_CASE("settings store: a channel's values stay kept through a refused write 
 TEST_CASE("settings store: a channel's values stay kept through a failed write and a channel change")
 {
     Radio r;
-    r.store.keepChannel(0, PowerLevel::High, SquelchMode::Carrier, 0);
+    r.store.keepChannel(0, {PowerLevel::High, SquelchMode::Carrier}, 0);
     r.answer = SaveResult::Failed;
     CHECK(r.store.flush(D878Uv2SettingsStore::QuietMs) == SaveResult::Failed);
-    r.store.keepChannel(1, PowerLevel::Turbo, SquelchMode::Carrier, 4000);
+    r.store.keepChannel(1, {PowerLevel::Turbo, SquelchMode::Carrier}, 4000);
     r.answer = SaveResult::Saved;
     CHECK(r.store.flush(4000 + D878Uv2SettingsStore::QuietMs) == SaveResult::Saved);
     REQUIRE(r.writes.size() == 1);
@@ -280,10 +288,10 @@ TEST_CASE("settings store: a channel past the kept ones writes them at once")
     Radio r;
     static_assert(D878Uv2SettingsStore::MaxKeptChannels == 4);
     for (std::uint16_t i = 0; i < 4; ++i) {
-        r.store.keepChannel(i, PowerLevel::High, SquelchMode::Carrier, i);
+        r.store.keepChannel(i, {PowerLevel::High, SquelchMode::Carrier}, i);
     }
     CHECK(r.writes.empty());
-    r.store.keepChannel(4, PowerLevel::Turbo, SquelchMode::Carrier, 10);
+    r.store.keepChannel(4, {PowerLevel::Turbo, SquelchMode::Carrier}, 10);
     REQUIRE(r.writes.size() == 1);
     CHECK(r.writes[0].size() == 4);
     CHECK(r.store.pending());
@@ -298,11 +306,11 @@ TEST_CASE("settings store: while the writer refuses, the kept channels stay and 
 {
     Radio r;
     for (std::uint16_t i = 0; i < 4; ++i) {
-        r.store.keepChannel(i, PowerLevel::High, SquelchMode::Carrier, 0);
+        r.store.keepChannel(i, {PowerLevel::High, SquelchMode::Carrier}, 0);
     }
     r.answer = SaveResult::Busy;
-    r.store.keepChannel(4, PowerLevel::Turbo, SquelchMode::Carrier, 10);
-    r.store.keepChannel(2, PowerLevel::Mid, SquelchMode::Carrier, 20);
+    r.store.keepChannel(4, {PowerLevel::Turbo, SquelchMode::Carrier}, 10);
+    r.store.keepChannel(2, {PowerLevel::Mid, SquelchMode::Carrier}, 20);
     r.answer = SaveResult::Saved;
     CHECK(r.store.flush(20 + D878Uv2SettingsStore::QuietMs) == SaveResult::Saved);
     REQUIRE(r.writes.size() == 1);
@@ -352,7 +360,7 @@ TEST_CASE("settings store: kept channel values until written")
 {
     Radio r;
     CHECK_FALSE(r.store.keptChannel(1).has_value());
-    r.store.keepChannel(1, PowerLevel::High, SquelchMode::Tone, 0);
+    r.store.keepChannel(1, {PowerLevel::High, SquelchMode::Tone}, 0);
     REQUIRE(r.store.keptChannel(1).has_value());
     CHECK(r.store.keptChannel(1)->power == PowerLevel::High);
     CHECK(r.store.keptChannel(1)->squelchMode == SquelchMode::Tone);
@@ -366,6 +374,79 @@ TEST_CASE("settings store: kept channel values until written")
     CHECK(r.codeplug.channel(1)->power == PowerLevel::High);
 }
 
+TEST_CASE("settings store: every squelch mode is written as the codeplug holds it and read back")
+{
+    struct Case
+    {
+        SquelchMode mode;
+        std::uint8_t stored;
+    };
+    constexpr Case Cases[] = {{SquelchMode::Carrier, 0}, {SquelchMode::Tone, 1}, {SquelchMode::Signalling, 2},
+        {SquelchMode::ToneAndSignalling, 3}, {SquelchMode::ToneOrSignalling, 4}};
+    for (const Case &c : Cases) {
+        CAPTURE(c.stored);
+        Radio r;
+        // Another mode than the one written, and the bits around it.
+        r.chip.put(Channels + 0x40 + 0x19, {static_cast<std::uint8_t>(0x80 | ((c.stored + 1) % 5) << 4 | 0x05)});
+        const auto before = r.channelBytes(1);
+        r.store.keepChannel(1, {std::nullopt, c.mode}, 0);
+        CHECK(r.store.flush(D878Uv2SettingsStore::QuietMs) == SaveResult::Saved);
+        auto expected = before;
+        expected[0x19] = static_cast<std::uint8_t>(0x80 | c.stored << 4 | 0x05);
+        CHECK(r.channelBytes(1) == expected);
+        CHECK(r.codeplug.channel(1)->squelchMode == c.mode);
+    }
+}
+
+TEST_CASE("settings store: a power change leaves the channel's squelch mode and other bytes as they are")
+{
+    // Each stored mode, the unused ones too, and a tone mode on a channel
+    // with no receive tone.
+    for (std::uint8_t stored = 0; stored < 8; ++stored) {
+        for (const std::uint8_t receiveTone : {std::uint8_t{1}, std::uint8_t{0}}) {
+            CAPTURE(stored);
+            CAPTURE(receiveTone);
+            Radio r;
+            r.chip.put(Channels + 0x40 + 9, {receiveTone});
+            r.chip.put(Channels + 0x40 + 0x19, {static_cast<std::uint8_t>(0x80 | stored << 4 | 0x05)});
+            const auto before = r.channelBytes(1);
+            r.store.keepChannel(1, {PowerLevel::Turbo, std::nullopt}, 0);
+            CHECK(r.store.flush(D878Uv2SettingsStore::QuietMs) == SaveResult::Saved);
+            auto expected = before;
+            expected[8] = static_cast<std::uint8_t>(expected[8] | 3 << 2);
+            CHECK(r.channelBytes(1) == expected);
+            CHECK(r.codeplug.channel(1)->power == PowerLevel::Turbo);
+        }
+    }
+}
+
+TEST_CASE("settings store: a squelch mode change leaves the channel's power as it is")
+{
+    Radio r;
+    r.chip.put(Channels + 0x40 + 8, {0x01 | 0x40 | 2 << 2}); // high power
+    const auto before = r.channelBytes(1);
+    r.store.keepChannel(1, {std::nullopt, SquelchMode::Tone}, 0);
+    CHECK(r.store.flush(D878Uv2SettingsStore::QuietMs) == SaveResult::Saved);
+    auto expected = before;
+    expected[0x19] = 0x80 | 1 << 4;
+    CHECK(r.channelBytes(1) == expected);
+    CHECK(r.codeplug.channel(1)->power == PowerLevel::High);
+}
+
+TEST_CASE("settings store: a channel's power and squelch mode changed one after the other are both kept")
+{
+    Radio r;
+    r.store.keepChannel(1, {PowerLevel::Mid, std::nullopt}, 0);
+    CHECK_FALSE(r.store.keptChannel(1)->squelchMode.has_value());
+    r.store.keepChannel(1, {std::nullopt, SquelchMode::ToneOrSignalling}, 10);
+    CHECK(r.store.keptChannel(1)->power == PowerLevel::Mid);
+    CHECK(r.store.keptChannel(1)->squelchMode == SquelchMode::ToneOrSignalling);
+    CHECK(r.store.flush(10 + D878Uv2SettingsStore::QuietMs) == SaveResult::Saved);
+    REQUIRE(r.writes.size() == 1);
+    CHECK(r.codeplug.channel(1)->power == PowerLevel::Mid);
+    CHECK(r.codeplug.channel(1)->squelchMode == SquelchMode::ToneOrSignalling);
+}
+
 namespace {
 
 // The channel selector as the ui sets it up: each channel it loads takes
@@ -375,8 +456,8 @@ struct Working
     Radio &r;
     std::function<void(std::uint16_t, Channel &)> take = [this](std::uint16_t index, Channel &c) {
         if (const auto kept = r.store.keptChannel(index)) {
-            c.power = kept->power;
-            c.squelchMode = kept->squelchMode;
+            c.power = kept->power.value_or(c.power);
+            c.squelchMode = kept->squelchMode.value_or(c.squelchMode);
         }
     };
     ChannelSelector sel{r.codeplug};
@@ -392,7 +473,7 @@ struct Working
     {
         sel.setPower(power);
         sel.setSquelchMode(squelch);
-        r.store.keepChannel(sel.channelIndex(), power, squelch, nowMs);
+        r.store.keepChannel(sel.channelIndex(), {power, squelch}, nowMs);
     }
 };
 

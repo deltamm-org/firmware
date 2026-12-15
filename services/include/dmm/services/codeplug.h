@@ -24,13 +24,24 @@ enum class ChannelMode : std::uint8_t
     DigitalAnalog, // digital, analog calls heard too
 };
 
-/// What opens the speaker on an FM channel. Stored formats map their other
-/// modes (selective calling and the like) to the nearest of these.
+/// What opens the speaker on an FM channel.
 enum class SquelchMode : std::uint8_t
 {
-    Carrier, // any carrier
-    Tone,    // the channel's receive tone
+    Carrier,           // any carrier
+    Tone,              // the channel's receive tone
+    Signalling,        // the channel's selective call
+    ToneAndSignalling, // the receive tone together with the selective call
+    ToneOrSignalling,  // the receive tone or the selective call
 };
+
+/// The speaker opens on the channel's receive tone in @p mode. Selective
+/// calls are not decoded: Signalling opens on any carrier, and the modes
+/// with a tone open on the tone alone.
+constexpr bool opensOnTone(SquelchMode mode)
+{
+    return mode == SquelchMode::Tone || mode == SquelchMode::ToneAndSignalling ||
+        mode == SquelchMode::ToneOrSignalling;
+}
 
 /// One memory channel of the codeplug.
 struct Channel

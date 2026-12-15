@@ -51,8 +51,8 @@ void takeKeptChannel(std::uint16_t index, Channel &c)
         return;
     }
     if (const auto kept = settingsStore->keptChannel(index)) {
-        c.power = kept->power;
-        c.squelchMode = kept->squelchMode;
+        c.power = kept->power.value_or(c.power);
+        c.squelchMode = kept->squelchMode.value_or(c.squelchMode);
     }
 }
 
@@ -1197,11 +1197,11 @@ void uiMain(void *)
             settingsStore->keepPreferences(p, os::nowMs());
         }
     };
-    auto keepChannel = [&] {
+    // Keeps the channel's value of @p item alone, the one the user changed.
+    auto keepChannel = [&](menu::Item item) {
         if (settingsStore != nullptr && channels != nullptr && channels->current() &&
             channels->channelIndex() != CodeplugSource::NoChannel) {
-            const Channel &c = *channels->current();
-            settingsStore->keepChannel(channels->channelIndex(), c.power, c.squelchMode, os::nowMs());
+            settingsStore->keepChannel(channels->channelIndex(), menu::channelValues(item, menuSettings()), os::nowMs());
         }
     };
     // The channel in use to the radio task; @p keepPlace keeps the zone and
@@ -1282,7 +1282,8 @@ void uiMain(void *)
         }
         if (s.squelchMode != was.squelchMode) {
             channels->setSquelchMode(s.squelchMode);
-            log::info("ui") << "squelch opens on " << (s.squelchMode == SquelchMode::Tone ? "CTCSS/DCS" : "the carrier");
+            log::info("ui") << "squelch type "
+                            << menu::valueText(menu::Item::SquelchMode, menu::choiceOf(menu::Item::SquelchMode, s)).view();
             channel = true;
         }
         if (s.power != was.power) {
@@ -1367,7 +1368,7 @@ void uiMain(void *)
             keepPreferences();
             break;
         case menu::Kept::Channel:
-            keepChannel();
+            keepChannel(item);
             break;
         case menu::Kept::No:
             break;
@@ -1435,7 +1436,9 @@ void uiMain(void *)
             if (!menu::listChoices(item, menuNav.choices())) {
                 listCodeplugChoices(item, menuNav.choices());
             }
-            menuNav.choose(menu::choiceOf(item, menuSettings()));
+            const std::int32_t inUse = menu::choiceOf(item, menuSettings());
+            menu::addInUse(item, inUse, menuNav.choices());
+            menuNav.choose(inUse);
             show(View::Menu);
             break;
         }

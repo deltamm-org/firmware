@@ -71,21 +71,35 @@ TEST_CASE("a channel record decodes to frequencies, mode, power and tones")
     CHECK(std::string(c->name) == "RPT 2M");
 }
 
-TEST_CASE("the squelch mode follows the codeplug, carrier without a receive tone")
+TEST_CASE("the squelch mode is read as the codeplug holds it")
 {
     using dmm::services::SquelchMode;
     auto r = sampleRecord();
     const auto mode = [&](unsigned stored) {
-        r[0x19] = static_cast<std::uint8_t>(stored << 4);
+        r[0x19] = static_cast<std::uint8_t>(0x80 | stored << 4 | 0x05);
         return dmm::services::decodeChannel(r)->squelchMode;
     };
     CHECK(mode(0) == SquelchMode::Carrier);
     CHECK(mode(1) == SquelchMode::Tone);
-    CHECK(mode(2) == SquelchMode::Carrier); // signalling only
-    CHECK(mode(3) == SquelchMode::Tone);
-    CHECK(mode(4) == SquelchMode::Tone);
+    CHECK(mode(2) == SquelchMode::Signalling);
+    CHECK(mode(3) == SquelchMode::ToneAndSignalling);
+    CHECK(mode(4) == SquelchMode::ToneOrSignalling);
+    for (unsigned unused = 5; unused < 8; ++unused) {
+        CHECK(mode(unused) == SquelchMode::Tone);
+    }
     r[9] = 1 << 2; // no receive tone
-    CHECK(mode(1) == SquelchMode::Carrier);
+    CHECK(mode(1) == SquelchMode::Tone);
+}
+
+TEST_CASE("the speaker opens on the receive tone in the modes with a tone")
+{
+    using dmm::services::opensOnTone;
+    using dmm::services::SquelchMode;
+    CHECK_FALSE(opensOnTone(SquelchMode::Carrier));
+    CHECK(opensOnTone(SquelchMode::Tone));
+    CHECK_FALSE(opensOnTone(SquelchMode::Signalling));
+    CHECK(opensOnTone(SquelchMode::ToneAndSignalling));
+    CHECK(opensOnTone(SquelchMode::ToneOrSignalling));
 }
 
 TEST_CASE("plus offset, simplex, digital, custom tone and bad records")

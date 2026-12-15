@@ -319,6 +319,17 @@ Kept keptIn(Item item)
     return Kept::No;
 }
 
+services::KeptChannel channelValues(Item item, const Settings &s)
+{
+    services::KeptChannel values;
+    if (item == Item::Power) {
+        values.power = s.power;
+    } else if (item == Item::SquelchMode) {
+        values.squelchMode = s.squelchMode;
+    }
+    return values;
+}
+
 bool previews(Item item)
 {
     switch (item) {
@@ -503,6 +514,23 @@ ValueText valueText(Item item, std::int32_t value)
     case Item::GpsSystems:
         t << services::gps_systems::name(static_cast<std::uint8_t>(value));
         return t;
+    case Item::SquelchMode:
+        // Modes set from the PC: offered only while in use, short enough
+        // for the row beside the label.
+        switch (static_cast<services::SquelchMode>(value)) {
+        case services::SquelchMode::Signalling:
+            t << "Signalling";
+            return t;
+        case services::SquelchMode::ToneAndSignalling:
+            t << "Tone+signal";
+            return t;
+        case services::SquelchMode::ToneOrSignalling:
+            t << "Tone/signal";
+            return t;
+        default:
+            break;
+        }
+        break;
     case Item::HomePreset:
         if (value == static_cast<std::int32_t>(services::HomePreset::Own)) {
             t << "Own";
@@ -584,6 +612,13 @@ bool listChoices(Item item, Choices &out)
         out.add(f.value, f.text, f.note);
     }
     return true;
+}
+
+void addInUse(Item item, std::int32_t inUse, Choices &out)
+{
+    if (item == Item::SquelchMode && out.find(inUse) == out.size()) {
+        out.add(inUse, valueText(item, inUse).view());
+    }
 }
 
 Style styleOf(const Choices &choices)

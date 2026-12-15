@@ -56,6 +56,41 @@ void encodeSettings(const CodeplugSettings &s, std::span<std::uint8_t, 0x100> b)
     b[0xE7] = s.roaming.automatic ? 1 : 0;
 }
 
+// A channel's stored power: 0 low, 1 mid, 2 high, 3 turbo.
+unsigned storedPower(PowerLevel level)
+{
+    switch (level) {
+    case PowerLevel::Low:
+        break;
+    case PowerLevel::Mid:
+        return 1;
+    case PowerLevel::High:
+        return 2;
+    case PowerLevel::Turbo:
+        return 3;
+    }
+    return 0;
+}
+
+// A channel's stored squelch mode: 0 carrier, 1 tone, 2 signalling, 3 tone
+// and signalling, 4 tone or signalling.
+unsigned storedSquelchMode(SquelchMode mode)
+{
+    switch (mode) {
+    case SquelchMode::Carrier:
+        break;
+    case SquelchMode::Tone:
+        return 1;
+    case SquelchMode::Signalling:
+        return 2;
+    case SquelchMode::ToneAndSignalling:
+        return 3;
+    case SquelchMode::ToneOrSignalling:
+        return 4;
+    }
+    return 0;
+}
+
 std::uint32_t channelAddress(std::uint16_t index)
 {
     return ChannelBanks + (index / ChannelsPerBank) * ChannelBankStride + (index % ChannelsPerBank) * ChannelBytes;
@@ -113,7 +148,7 @@ void D878Uv2SettingsStore::keepZone(bool sideB, std::uint8_t zone, std::uint16_t
     changed(nowMs);
 }
 
-void D878Uv2SettingsStore::keepChannel(std::uint16_t index, PowerLevel power, SquelchMode squelch, std::uint32_t nowMs)
+void D878Uv2SettingsStore::keepChannel(std::uint16_t index, const KeptChannel &values, std::uint32_t nowMs)
 {
     if (index >= CodeplugSource::MaxChannels) {
         return;
@@ -129,8 +164,14 @@ void D878Uv2SettingsStore::keepChannel(std::uint16_t index, PowerLevel power, Sq
             }
         }
         kept = &m_channels[m_channelCount++];
+        *kept = ChannelValues{index, {}};
     }
-    *kept = ChannelValues{index, power, squelch};
+    if (values.power) {
+        kept->values.power = values.power;
+    }
+    if (values.squelchMode) {
+        kept->values.squelchMode = values.squelchMode;
+    }
     changed(nowMs);
 }
 
@@ -141,7 +182,7 @@ std::optional<KeptChannel> D878Uv2SettingsStore::keptChannel(std::uint16_t index
     if (kept == end) {
         return std::nullopt;
     }
-    return KeptChannel{kept->power, kept->squelch};
+    return kept->values;
 }
 
 void D878Uv2SettingsStore::addPiece(std::uint32_t address, std::span<const std::uint8_t> data)
@@ -219,11 +260,14 @@ bool D878Uv2SettingsStore::collect()
             return false;
         }
         std::copy(read.begin(), read.end(), std::begin(bytes));
-        // Power at bits 2..3; squelch at bits 4..6: 0 carrier, 1 the
-        // receive tone.
-        bytes[0x08] = static_cast<std::uint8_t>((read[0x08] & ~0x0Cu) | (static_cast<unsigned>(c.power) & 3u) << 2);
-        bytes[0x19] =
-            static_cast<std::uint8_t>((read[0x19] & ~0x70u) | (c.squelch == SquelchMode::Tone ? 0x10u : 0u));
+        // Power at bits 2..3, squelch mode at bits 4..6; only the values
+        // changed on the radio are written.
+        if (c.values.power) {
+            bytes[0x08] = static_cast<std::uint8_t>((read[0x08] & ~0x0Cu) | storedPower(*c.values.power) << 2);
+        }
+        if (c.values.squelchMode) {
+            bytes[0x19] = static_cast<std::uint8_t>((read[0x19] & ~0x70u) | storedSquelchMode(*c.values.squelchMode) << 4);
+        }
         if (!std::equal(read.begin(), read.end(), std::begin(bytes))) {
             addPiece(at, bytes);
         }

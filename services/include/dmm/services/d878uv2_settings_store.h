@@ -51,10 +51,11 @@ public:
     void keepSettings(const CodeplugSettings &s, std::uint32_t nowMs);
     void keepPreferences(const RadioPreferences &p, std::uint32_t nowMs);
     void keepZone(bool sideB, std::uint8_t zone, std::uint16_t position, std::uint32_t nowMs);
-    /// Kept for up to MaxKeptChannels channels until written; a later
-    /// change on a kept channel replaces its values. A further channel
-    /// writes what is kept at once, and is not kept if that write fails.
-    void keepChannel(std::uint16_t index, PowerLevel power, SquelchMode squelch, std::uint32_t nowMs);
+    /// Kept for up to MaxKeptChannels channels until written; the values
+    /// set in a later change on a kept channel replace those kept. A
+    /// further channel writes what is kept at once, and is not kept if
+    /// that write fails.
+    void keepChannel(std::uint16_t index, const KeptChannel &values, std::uint32_t nowMs);
     /// The values kept for channel @p index and not yet written, if any.
     std::optional<KeptChannel> keptChannel(std::uint16_t index) const;
 
@@ -77,8 +78,7 @@ private:
     struct ChannelValues
     {
         std::uint16_t index;
-        PowerLevel power;
-        SquelchMode squelch;
+        KeptChannel values;
     };
     void changed(std::uint32_t nowMs);
     void drop();

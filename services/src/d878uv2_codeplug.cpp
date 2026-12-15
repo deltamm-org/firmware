@@ -99,6 +99,25 @@ PowerLevel powerLevel(unsigned stored)
     }
 }
 
+// A channel's stored squelch mode: 0 carrier, 1 tone, 2 signalling, 3 tone
+// and signalling, 4 tone or signalling. The values above 4 are not used and
+// count as tone.
+SquelchMode squelchMode(unsigned stored)
+{
+    switch (stored) {
+    case 0:
+        return SquelchMode::Carrier;
+    case 2:
+        return SquelchMode::Signalling;
+    case 3:
+        return SquelchMode::ToneAndSignalling;
+    case 4:
+        return SquelchMode::ToneOrSignalling;
+    default:
+        return SquelchMode::Tone;
+    }
+}
+
 } // namespace
 
 std::optional<Channel> decodeChannel(std::span<const std::uint8_t, 64> r)
@@ -129,11 +148,7 @@ std::optional<Channel> decodeChannel(std::span<const std::uint8_t, 64> r)
     const std::uint16_t custom = le16(&r[0x10]);
     c.receiveTone = decodeTone(r[9] & 3, r[0x0B], le16(&r[0x0E]), custom);
     c.transmitTone = decodeTone((r[9] >> 2) & 3, r[0x0A], le16(&r[0x0C]), custom);
-    // Squelch modes: carrier, tone, signalling, tone and signalling, tone or
-    // signalling. Signalling alone counts as carrier, the others as tone.
-    const unsigned squelch = (r[0x19] >> 4) & 7;
-    c.squelchMode = squelch == 0 || squelch == 2 || c.receiveTone.kind == Tone::Kind::None ? SquelchMode::Carrier
-                                                                                           : SquelchMode::Tone;
+    c.squelchMode = squelchMode((r[0x19] >> 4) & 7);
     c.dmr.colourCode = r[0x20] & 0x0F;
     c.dmr.slot = (r[0x21] & 1) != 0 ? 2 : 1;
     c.dmr.groupList = r[0x1C];

@@ -44,9 +44,12 @@ VFO and the console's other commands (`lock ...`, `light`, `fm ...`,
   write; a value set back to what the codeplug holds costs none.
 - Values are kept for up to `D878Uv2SettingsStore::MaxKeptChannels`
   channels until they are written; a later change on a kept channel
-  replaces its values. A change on one more channel writes what is kept
-  at once; if that write is refused or fails, the kept channels stay and
-  the new one is not kept, with a warning in the log.
+  replaces the value changed. Only the values changed on the radio are
+  written: a power change leaves the channel's squelch mode as the
+  codeplug holds it, and the other way round. A change on one more
+  channel writes what is kept at once; if that write is refused or
+  fails, the kept channels stay and the new one is not kept, with a
+  warning in the log.
 - A channel loaded again before its kept values are written (the knob,
   a zone change) takes them over what the codeplug holds
   (`keptChannel`, laid over by the channel selector), so the radio shows
