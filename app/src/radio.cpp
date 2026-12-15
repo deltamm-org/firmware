@@ -1380,7 +1380,7 @@ void handle(Message &message)
                    },
                    [](const UseChannel &u) {
                        const services::Channel &c = u.channel;
-                       const bool toneSquelch = c.squelchMode == services::SquelchMode::Tone && c.analog();
+                       const bool toneSquelch = services::opensOnTone(c.squelchMode) && c.analog();
                        fmChannel = services::FmChannel{c.receiveHz, c.transmitHz, c.wide && c.analog(),
                            toneSquelch ? c.receiveTone : services::Tone{}, c.analog() ? c.transmitTone : services::Tone{},
                            c.digital()};

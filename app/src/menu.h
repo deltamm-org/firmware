@@ -9,6 +9,7 @@
 #include "dmm/services/input.h"
 #include "dmm/services/key_lock.h"
 #include "dmm/services/power_level.h"
+#include "dmm/services/settings_store.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -178,6 +179,9 @@ enum class Kept : std::uint8_t
     No,
 };
 Kept keptIn(Item item);
+/// For an item kept with the channel: its value in @p s alone, the other
+/// channel values unset, so the store writes only what the user changed.
+services::KeptChannel channelValues(Item item, const Settings &s);
 
 /// Whether @p item's value screen puts the chosen value into use while it
 /// is chosen, before Menu sets it: only where trying a value is quick,
@@ -222,6 +226,10 @@ private:
 /// Lists @p item's choices into @p out; false for an item whose choices
 /// come from the codeplug (the roaming zones), which the caller lists.
 bool listChoices(Item item, Choices &out);
+/// Adds @p inUse to @p item's choices in @p out where the radio shows it
+/// but does not offer it (a squelch type set from the PC), so the value
+/// screen opens on it and Menu there keeps it.
+void addInUse(Item item, std::int32_t inUse, Choices &out);
 
 /// How a value screen shows its choices: up to four as large buttons, more
 /// as one large value with its place on a scale, or a list where they

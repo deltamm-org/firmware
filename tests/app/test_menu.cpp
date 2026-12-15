@@ -41,6 +41,7 @@ Step chooseHere(Navigator &nav, const Settings &s)
     if (step == Step::Choose) {
         const Item item = nav.current().item;
         listChoices(item, nav.choices());
+        addInUse(item, choiceOf(item, s), nav.choices());
         nav.choose(choiceOf(item, s));
     }
     return step;
@@ -447,11 +448,73 @@ TEST_CASE("the squelch type opens on the carrier or on the channel's CTCSS/DCS")
     setChoice(Item::SquelchMode, choices.value(1), s);
     CHECK(s.squelchMode == dmm::services::SquelchMode::Tone);
     CHECK(valueText(Item::SquelchMode, choiceOf(Item::SquelchMode, s)).view() == "CTCSS/DCS");
+    // Set from the PC: shown, not offered.
+    s.squelchMode = dmm::services::SquelchMode::Signalling;
+    CHECK(valueText(Item::SquelchMode, choiceOf(Item::SquelchMode, s)).view() == "Signalling");
+    s.squelchMode = dmm::services::SquelchMode::ToneAndSignalling;
+    CHECK(valueText(Item::SquelchMode, choiceOf(Item::SquelchMode, s)).view() == "Tone+signal");
+    s.squelchMode = dmm::services::SquelchMode::ToneOrSignalling;
+    CHECK(valueText(Item::SquelchMode, choiceOf(Item::SquelchMode, s)).view() == "Tone/signal");
     std::string_view first;
     std::string_view second;
     REQUIRE(splitAbout(about(Row{Item::SquelchMode}), first, second));
     CHECK(first == "Carrier: any signal;");
     CHECK(second == "CTCSS/DCS: its tone/code");
+}
+
+TEST_CASE("a squelch type set from the PC is a choice while in use, and Menu on it keeps it")
+{
+    using dmm::services::SquelchMode;
+    for (const SquelchMode mode : {SquelchMode::Signalling, SquelchMode::ToneAndSignalling, SquelchMode::ToneOrSignalling}) {
+        CAPTURE(static_cast<int>(mode));
+        Settings s;
+        s.squelchMode = mode;
+        Navigator nav;
+        nav.open(Group::Channel);
+        moveTo(nav, 1);
+        REQUIRE(nav.current().item == Item::SquelchMode);
+        CHECK(chooseHere(nav, s) == Step::Choose);
+        REQUIRE(nav.choices().size() == 3);
+        CHECK(nav.choices().text(2) == valueText(Item::SquelchMode, choiceOf(Item::SquelchMode, s)).view());
+        CHECK(nav.style() == Style::Buttons);
+        CHECK(nav.inUse() == 2);
+        CHECK(nav.cursor() == 2);
+        CHECK(nav.press(Key::Menu) == Step::Set);
+        setChoice(Item::SquelchMode, nav.chosen(), s);
+        CHECK(s.squelchMode == mode);
+    }
+    // The modes offered are not listed twice.
+    for (const SquelchMode mode : {SquelchMode::Carrier, SquelchMode::Tone}) {
+        Choices choices;
+        listChoices(Item::SquelchMode, choices);
+        addInUse(Item::SquelchMode, static_cast<std::int32_t>(mode), choices);
+        CHECK(choices.size() == 2);
+    }
+    // Other items are left as listed.
+    Choices choices;
+    listChoices(Item::Power, choices);
+    addInUse(Item::Power, 9, choices);
+    CHECK(choices.size() == 4);
+}
+
+TEST_CASE("a channel item keeps only its own value")
+{
+    Settings s;
+    s.power = dmm::services::PowerLevel::Turbo;
+    s.squelchMode = dmm::services::SquelchMode::ToneOrSignalling;
+    const auto power = channelValues(Item::Power, s);
+    CHECK(power.power == dmm::services::PowerLevel::Turbo);
+    CHECK(!power.squelchMode.has_value());
+    const auto squelch = channelValues(Item::SquelchMode, s);
+    CHECK(!squelch.power.has_value());
+    CHECK(squelch.squelchMode == dmm::services::SquelchMode::ToneOrSignalling);
+    for (std::size_t i = 0; i < Items; ++i) {
+        if (keptIn(itemAt(i)) != Kept::Channel) {
+            const auto none = channelValues(itemAt(i), s);
+            CHECK(!none.power.has_value());
+            CHECK(!none.squelchMode.has_value());
+        }
+    }
 }
 
 TEST_CASE("an about text too long for two lines does not fit")
