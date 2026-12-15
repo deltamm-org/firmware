@@ -988,3 +988,82 @@ TEST_CASE("with none heard, a pass is the zone in its order")
     CHECK(v.next(h, hz, 1, 0) == 0); // the next pass
     CHECK_FALSE(v.passDone());
 }
+
+TEST_CASE("the channel's own repeater is the zone's site with its frequencies and colour code")
+{
+    using dmm::services::RoamingSite;
+    const std::array<RoamingSite, 4> sites = {
+        RoamingSite{145'600'000, 145'000'000, 1},
+        RoamingSite{438'200'000, 430'600'000, 2},
+        RoamingSite{438'200'000, 430'600'000, 3},
+        RoamingSite{439'000'000, 431'400'000, std::nullopt},
+    };
+    CHECK(roaming::ownSite(sites, {438'200'000, 430'600'000, 3}) == 2);
+    CHECK(roaming::ownSite(sites, {145'600'000, 145'000'000, 1}) == 0);
+    // A site without a colour code takes the channel's.
+    CHECK(roaming::ownSite(sites, {439'000'000, 431'400'000, 7}) == 3);
+    // Another colour code, another pair or a simplex channel: none.
+    CHECK(roaming::ownSite(sites, {145'600'000, 145'000'000, 2}) == -1);
+    CHECK(roaming::ownSite(sites, {438'200'000, 438'200'000, 2}) == -1);
+    CHECK(roaming::ownSite({}, {145'600'000, 145'000'000, 1}) == -1);
+}
+
+TEST_CASE("a chosen channel starts on its own repeater, not on another channel's")
+{
+    const roaming::OwnRepeater twoMetre{145'600'000, 145'000'000, 1};
+    const roaming::OwnRepeater seventyCm{438'200'000, 430'600'000, 1};
+    roaming::ChannelStart start;
+    // The start, on a channel of repeater 0, which roaming then leaves for
+    // repeater 4.
+    CHECK(start.use(twoMetre, true, true, 0, -1) == 0);
+    // A channel of another repeater: its own, not the one roaming found.
+    CHECK(start.use(seventyCm, true, true, 1, 4) == 1);
+    // Its own frequencies when they are none of the zone's.
+    CHECK(start.use(twoMetre, true, true, -1, 1) == -1);
+    CHECK(start.use(seventyCm, true, true, 1, -1) == 1);
+}
+
+TEST_CASE("a talkgroup on the same repeater keeps the repeater roaming found")
+{
+    const roaming::OwnRepeater a{438'200'000, 430'600'000, 1};
+    const roaming::OwnRepeater sameOtherCode{438'200'000, 430'600'000, 2};
+    roaming::ChannelStart start;
+    CHECK(start.use(a, true, true, 0, -1) == 0);
+    // Roaming moved to repeater 3; another channel naming repeater 0 keeps it.
+    CHECK(start.use(a, true, true, 0, 3) == 3);
+    // Another colour code names another repeater.
+    CHECK(start.use(sameOtherCode, true, true, -1, 3) == -1);
+    CHECK(start.use(a, true, true, 0, 3) == 0);
+    CHECK(start.use(a, true, true, 0, 3) == 3);
+    // After a channel that does not roam, also on the same frequencies, a
+    // roaming channel starts on its own repeater.
+    CHECK(start.use(a, false, true, 0, 3) == 0);
+    CHECK(start.use(a, true, true, 0, 3) == 0);
+}
+
+TEST_CASE("a channel whose settings change keeps the repeater in use")
+{
+    const roaming::OwnRepeater a{438'200'000, 430'600'000, 1};
+    roaming::ChannelStart start;
+    CHECK(start.use(a, true, true, 0, -1) == 0);
+    CHECK(start.use(a, true, false, 0, 5) == 5);
+    // None in use, for example after another roaming zone: its own.
+    CHECK(start.use(a, true, false, 2, -1) == 2);
+    // A settings change of a channel of another repeater than the one set
+    // before: the channel changed too, so it starts on its own repeater.
+    const roaming::OwnRepeater b{145'600'000, 145'000'000, 1};
+    CHECK(start.use(b, true, false, 1, 5) == 1);
+    CHECK(start.use(b, true, false, 1, 5) == 5);
+}
+
+TEST_CASE("a channel that starts roaming on a settings change counts for the next talkgroup")
+{
+    const roaming::OwnRepeater a{438'200'000, 430'600'000, 1};
+    roaming::ChannelStart start;
+    // Chosen while the roaming zone has no repeaters: it does not roam.
+    CHECK(start.use(a, false, true, -1, -1) == -1);
+    // A roaming zone with its repeater is chosen in the menu; roaming then
+    // moves to repeater 3, and a talkgroup on the same repeater keeps it.
+    CHECK(start.use(a, true, false, 0, -1) == 0);
+    CHECK(start.use(a, true, true, 0, 3) == 3);
+}

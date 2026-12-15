@@ -349,6 +349,31 @@ bool Pick::tried(int position, bool answered, int levelDb)
     return levelDb >= m_goodDb;
 }
 
+int ownSite(std::span<const RoamingSite> sites, const OwnRepeater &own)
+{
+    for (std::size_t i = 0; i < sites.size(); ++i) {
+        const RoamingSite &s = sites[i];
+        if (s.receiveHz == own.receiveHz && s.transmitHz == own.transmitHz &&
+            s.colourCode.value_or(own.colourCode) == own.colourCode) {
+            return static_cast<int>(i);
+        }
+    }
+    return -1;
+}
+
+int ChannelStart::use(const OwnRepeater &own, bool roaming, bool chosen, int ownPosition, int current)
+{
+    // A settings change keeps the repeater in use; it may have just made
+    // the channel roam, as another roaming zone does. One that names
+    // another repeater than the channel set last is a channel change after
+    // all: the choice was replaced by the settings change before it was
+    // taken.
+    const bool keep = own == m_own && (!chosen || (roaming && m_roaming));
+    m_own = own;
+    m_roaming = roaming;
+    return keep && current >= 0 ? current : ownPosition;
+}
+
 Health health(const HeardList &heard, int site, std::uint32_t nowMs)
 {
     const HeardList::Entry *e = site >= 0 ? heard.find(static_cast<std::uint8_t>(site)) : nullptr;

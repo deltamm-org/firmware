@@ -85,6 +85,37 @@ TEST_CASE("Latest: only the newest value is taken, once")
     CHECK_FALSE(latest.take(v));
 }
 
+TEST_CASE("Latest: a value set over a waiting one can keep part of it")
+{
+    struct Ask
+    {
+        int channel = 0;
+        bool chosen = false;
+    };
+    auto keepChosen = [](Ask &waiting, const Ask &next) {
+        const bool chosen = waiting.chosen || next.chosen;
+        waiting = next;
+        waiting.chosen = chosen;
+    };
+    Latest<Ask> latest;
+    Ask a;
+    // Nothing waiting: the value is taken as it is.
+    latest.set(Ask{3, false}, keepChosen);
+    CHECK(latest.take(a));
+    CHECK(a.channel == 3);
+    CHECK_FALSE(a.chosen);
+    // A settings change over a chosen channel not yet taken keeps it chosen.
+    latest.set(Ask{4, true}, keepChosen);
+    latest.set(Ask{4, false}, keepChosen);
+    CHECK(latest.take(a));
+    CHECK(a.channel == 4);
+    CHECK(a.chosen);
+    // Once taken, the next value starts afresh.
+    latest.set(Ask{4, false}, keepChosen);
+    CHECK(latest.take(a));
+    CHECK_FALSE(a.chosen);
+}
+
 TEST_CASE("a transmission goes on through volume, GPS power and settings for the next one")
 {
     using namespace dmm::app::radio;

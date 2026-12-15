@@ -209,6 +209,15 @@ little to move to. Where only some do, an idle repeater without beacons is
 left 121 s after its last call for another that is heard; PTT still works,
 as it wakes a repeater.
 
+A channel the user chooses (the knob, Up/Down, the zone list, the start)
+starts on its own repeater: the roaming zone's repeater with its
+frequencies and colour code, or its own frequencies when the zone has
+none such. Only a roaming channel that names the same repeater as the
+roaming channel chosen before it keeps the repeater in use, as another
+talkgroup there. A change to a channel's settings keeps it too. From
+there the repeater changes only by the rules below: listening and moves
+with auto roaming on, and searches.
+
 ### 3.3 The heard list
 
 Up to 8 repeaters heard lately, each with its level, how many readings
@@ -336,7 +345,7 @@ roaming zone can order the same repeaters its own way.
 When another roaming zone is chosen, a repeater both roaming zones have
 keeps what was heard of it, and the repeater in use stays in use when the
 new roaming zone has it; otherwise the channel starts on its own
-frequencies, as at the start. A pass starts afresh in the new order.
+repeater, as at the start. A pass starts afresh in the new order.
 
 ### 3.9 What the user sees
 
@@ -345,7 +354,9 @@ frequencies, as at the start. A pass starts afresh in the new order.
   when a search found none.
 - Menu > Roaming > Status: the state of the repeater in use, by the same
   name as in roaming (Strong, Good, Weak, Not heard), `Weak (SNR)` when
-  its level is good but too close to the noise;
+  its level is good but too close to the noise; `Own repeater`: whether
+  the repeater in use is the channel's own (`In use`, `Not used`), or
+  `None` when the channel's pair and colour code are not in the zone;
   `Site search` with when the next search starts, `soon` when one waits
   for the repeater in use to be free, or `now`; none while Strong; then
   the repeater in use, `---` while nothing was heard of it yet, and each

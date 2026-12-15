@@ -4,6 +4,8 @@
 
 #pragma once
 
+#include "dmm/services/codeplug.h"
+
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -247,6 +249,42 @@ Health health(const HeardList &heard, int site, std::uint32_t nowMs);
 /// Weak: the strongest current one, better by the margin. Not heard: the
 /// strongest current one.
 int moveTo(const HeardList &heard, int site, Health state, const Levels &levels, std::uint32_t nowMs);
+
+/// The repeater a channel names: its own frequencies and colour code.
+struct OwnRepeater
+{
+    std::uint32_t receiveHz = 0;
+    std::uint32_t transmitHz = 0;
+    std::uint8_t colourCode = 0;
+
+    bool operator==(const OwnRepeater &) const = default;
+};
+
+/// The zone position of the repeater @p own names among @p sites: the first
+/// with its frequencies and its colour code, which a site without one takes
+/// from the channel. -1 when it is none of them.
+int ownSite(std::span<const RoamingSite> sites, const OwnRepeater &own);
+
+/// The repeater a channel works through when it is set. A channel the user
+/// chooses starts on its own repeater, unless it is a roaming channel that
+/// names the same repeater as the roaming channel set before it: then the
+/// repeater roaming found stays in use, as for another talkgroup there. A
+/// channel whose settings only changed keeps the repeater in use; when it
+/// names another repeater than the channel set before, it was chosen too.
+class ChannelStart
+{
+public:
+    /// A channel naming @p own is set: @p roaming, a roaming channel;
+    /// @p chosen, chosen by the user (not only its settings changed).
+    /// @p own is at zone position @p ownPosition, and @p current is in use;
+    /// -1 for none. Returns the zone position to use, -1 for the channel's
+    /// own frequencies, which are none of the zone's.
+    int use(const OwnRepeater &own, bool roaming, bool chosen, int ownPosition, int current);
+
+private:
+    OwnRepeater m_own;
+    bool m_roaming = false; // the last channel set was a roaming channel naming m_own
+};
 
 /// The transmissions of the repeater in use, from the DMR heard on its
 /// output: whether it carries a call of interest (one for this radio, or

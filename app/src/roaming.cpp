@@ -34,15 +34,15 @@ std::size_t newSiteCount = 0;
 bool sitesChanged = false;
 roaming::HeardList heardList;
 
-// A roaming channel in use, and the repeater in use (-1: none yet). A
-// roaming channel takes its frequencies and colour code from that repeater,
-// unless the repeater leaves the colour code to the channel; with none in
-// use, the channel's own.
+// A roaming channel in use, and the repeater in use (-1: none). A roaming
+// channel takes its frequencies and colour code from that repeater, unless
+// the repeater leaves the colour code to the channel; with none in use, the
+// channel's own, which are then none of the zone's repeaters. The channel's
+// own repeater is written under sitesLock, as the UI task reads it.
 bool roamingChannel = false;
 int site = -1;
-std::uint32_t channelReceiveHz = 0;
-std::uint32_t channelTransmitHz = 0;
-std::uint8_t channelColourCode = 1;
+roaming::OwnRepeater ownRepeater{0, 0, 1};
+roaming::ChannelStart channelStart;
 // Auto roaming (the codeplug's, then the menu's): whether the radio listens
 // to the other repeaters and moves to a better one by itself.
 bool automatic = false;
@@ -101,7 +101,7 @@ int findSite(F &&match)
 
 std::uint8_t colourCodeOf(const services::RoamingSite &s)
 {
-    return s.colourCode.value_or(channelColourCode);
+    return s.colourCode.value_or(ownRepeater.colourCode);
 }
 
 // The floor repeater @p i's level is judged against: the radio model's
@@ -143,7 +143,7 @@ roaming::Health healthNow()
 void tuneTo(int i)
 {
     if (i < 0) {
-        useRepeater(channelReceiveHz, channelTransmitHz, channelColourCode);
+        useRepeater(ownRepeater.receiveHz, ownRepeater.transmitHz, ownRepeater.colourCode);
     } else {
         const services::RoamingSite s = siteAt(i);
         useRepeater(s.receiveHz, s.transmitHz, colourCodeOf(s));
@@ -513,6 +513,20 @@ void scanPass()
     backToBase();
 }
 
+// The repeater a roaming channel starts on, of the channel's own at zone
+// position @p ownPosition.
+[[gnu::noinline]] void logStart(int ownPosition)
+{
+    auto line = log::info("roam");
+    if (site < 0) {
+        line << "channel's own frequencies, none of the roaming zone's";
+    } else if (site == ownPosition) {
+        line << "channel's own repeater " << site + 1;
+    } else {
+        line << "repeater " << site + 1 << " stays in use";
+    }
+}
+
 // Roaming between calls, with auto roaming on only. Nothing moves, and no
 // pass starts, while the repeater in use is busy. Listening runs while the
 // repeater in use is not clearly good: single checks during its idle
@@ -585,26 +599,23 @@ bool home()
     return !away;
 }
 
-void useChannel(const services::Channel &c)
+void useChannel(const services::Channel &c, bool chosen)
 {
-    channelReceiveHz = c.receiveHz;
-    channelTransmitHz = c.transmitHz;
-    channelColourCode = c.dmr.colourCode;
     takeNewZone();
-    // A roaming channel keeps the repeater in use; else it starts on its own
-    // frequencies when they are one of the zone's repeaters.
     roamingChannel = c.digital() && c.roaming && sitesKnown() > 0;
-    if (roamingChannel && site < 0) {
-        site = findSite([&](const services::RoamingSite &s) {
-            return s.receiveHz == c.receiveHz && s.transmitHz == c.transmitHz;
-        });
-    }
     sitesLock.lock();
+    ownRepeater = {c.receiveHz, c.transmitHz, c.dmr.colourCode};
+    const int ownPosition = roaming::ownSite(std::span<const services::RoamingSite>(sites, siteCount), ownRepeater);
+    const int was = site;
+    site = channelStart.use(ownRepeater, roamingChannel, chosen, ownPosition, site);
     heardList.keep(site);
     sitesLock.unlock();
     activity.clear();
     if (roamingChannel) {
         tuneTo(site);
+        if (chosen || site != was) {
+            logStart(ownPosition);
+        }
     }
 }
 
@@ -764,6 +775,7 @@ void roamingView(RoamingView &out)
     out.roaming = roamingChannel;
     out.searching = searching;
     out.site = site;
+    out.own = services::roaming::ownSite(std::span<const services::RoamingSite>(sites, siteCount), ownRepeater);
     out.health = services::roaming::health(heardList, site, os::nowMs());
     out.count = 0;
     auto add = [&](const services::roaming::HeardList::Entry &e) {

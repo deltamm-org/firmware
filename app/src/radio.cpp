@@ -1438,7 +1438,7 @@ void applyChannel(const UseChannel &u)
     receiveOnly = c.receiveOnly;
     transmitPermit = c.transmitPermit;
     squelchLevel = u.squelch;
-    roam::useChannel(c);
+    roam::useChannel(c, u.chosen);
     receive();
     roam::show(false);
 }
@@ -1779,7 +1779,13 @@ void setPtt(bool down)
 
 void useChannel(const UseChannel &use)
 {
-    channelAsked.set(use);
+    // A settings change posted before a chosen channel was taken keeps it
+    // chosen, so the channel still starts on its own repeater.
+    channelAsked.set(use, [](UseChannel &waiting, const UseChannel &next) {
+        const bool chosen = waiting.chosen || next.chosen;
+        waiting = next;
+        waiting.chosen = chosen;
+    });
     nudge();
 }
 
