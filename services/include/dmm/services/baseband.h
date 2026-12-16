@@ -55,6 +55,9 @@ enum class BasebandWorkMode : std::uint8_t
 /// - setWorkMode(mode).
 /// - setCarrier(present): in analog mode the chip passes receive audio
 ///   only while told a carrier is present.
+/// - stopReceiving(): ends any reception, analog or digital, and idles,
+///   giving the chip as long to take it as before a transmission. False
+///   if the chip did not take it; a refused step is logged.
 /// - setMicrophone(on): connects the microphone for transmit, or
 ///   disconnects it and restores the receive levels.
 /// - setDigital(settings, receiveHz, transmitHz, repeater): DMR on the
@@ -94,6 +97,7 @@ concept Baseband = requires(T &bb, const T &state, int step, std::uint16_t hz, s
     { bb.setWorkMode(mode) } -> std::same_as<bool>;
     { bb.setVoiceEnhancement(on) } -> std::same_as<bool>;
     { bb.setCarrier(on) } -> std::same_as<bool>;
+    { bb.stopReceiving() } -> std::same_as<bool>;
     { bb.setMicrophone(on) } -> std::same_as<bool>;
     { bb.setDigital(dmrSettings, receiveHz, receiveHz, on) } -> std::same_as<bool>;
     { bb.nextEvent(event) } -> std::same_as<bool>;

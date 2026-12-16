@@ -383,10 +383,7 @@ void refuseReceive(const char *problem)
     fm->idle();
     setSpeaker(false);
     showCarrier(false);
-    withBaseband([](auto &b) {
-        b.setCarrier(false);
-        b.setWorkMode(services::BasebandWorkMode::Idle);
-    });
+    withBaseband([](auto &b) { b.stopReceiving(); });
     logReceiveRefused(problem);
 }
 

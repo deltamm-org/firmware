@@ -120,6 +120,7 @@ public:
     bool setWorkMode(BasebandWorkMode mode);
     bool setVoiceEnhancement(bool on);
     bool setCarrier(bool present);
+    bool stopReceiving();
     bool setMicrophone(bool on);
     /// Also switches the vocoder over (a few seconds the first time) and
     /// sets the DMR call options once after start().

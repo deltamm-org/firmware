@@ -31,6 +31,23 @@ public:
     /// Packets (type, fields) the chip sends after the next request, before
     /// its reply.
     std::vector<std::pair<std::uint8_t, std::vector<std::uint8_t>>> reportsBeforeReply;
+    /// The reply to a control packet setting this field comes only after
+    /// lateUs of waiting, counted by wait(). One reply is held at a time.
+    std::uint8_t lateField = 0;
+    unsigned lateUs = 0;
+
+    /// Time passing on the host's side; a late reply goes out once it is due.
+    void wait(unsigned us)
+    {
+        if (m_late.empty()) {
+            return;
+        }
+        m_lateLeftUs = us < m_lateLeftUs ? m_lateLeftUs - us : 0;
+        if (m_lateLeftUs == 0) {
+            m_out.insert(m_out.end(), m_late.begin(), m_late.end());
+            m_late.clear();
+        }
+    }
 
     void write(const std::uint8_t *bytes, std::size_t count) override
     {
@@ -122,6 +139,12 @@ private:
             queue(0x20, {0x43}); // a data frame taken for sending
         } else if (field == 0x7E) {
             queue(0x00, {0x17, 0x04}); // unknown command
+        } else if (lateField != 0 && type == 0x00 && field == lateField) {
+            const std::size_t before = m_out.size();
+            queue(0x00, {field, 0x00});
+            m_late.assign(m_out.begin() + static_cast<std::ptrdiff_t>(before), m_out.end());
+            m_out.resize(before);
+            m_lateLeftUs = lateUs;
         } else {
             queue(0x00, {field, 0x00});
         }
@@ -129,4 +152,6 @@ private:
 
     std::vector<std::uint8_t> m_in;
     std::deque<std::uint8_t> m_out;
+    std::vector<std::uint8_t> m_late;
+    unsigned m_lateLeftUs = 0;
 };
