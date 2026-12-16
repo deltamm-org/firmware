@@ -40,7 +40,12 @@ struct ReceiveAudio
     bool on;
 };
 
-using Message = std::variant<Beep, Tone, VolumeKnob, ReceiveAudio>;
+/// Sent by setTransmitting(): the transmit state has changed.
+struct TransmitChanged
+{
+};
+
+using Message = std::variant<Beep, Tone, VolumeKnob, ReceiveAudio, TransmitChanged>;
 
 /// Starts the audio task, which owns the speaker through @p hardware.
 void start(services::AudioHardware &hardware);
@@ -48,5 +53,10 @@ void start(services::AudioHardware &hardware);
 /// Queues a message for the audio task; false when the queue is full or
 /// there is no audio hardware.
 bool post(const Message &message);
+
+/// The transmitter is about to come on (true) or is off again (false). No
+/// beep or tone plays in between; one already playing stops. Called with
+/// true just before the transmitter is keyed, with false once it is off.
+void setTransmitting(bool on);
 
 } // namespace dmm::app::audio

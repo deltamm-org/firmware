@@ -234,6 +234,20 @@ void showTransmitting(bool on)
     ui::post(ui::Transmitting{on});
 }
 
+// No beep may go out on the air: beeps are off from just before the
+// transmitter is keyed until it is off again.
+const char *keyTransmitter(const services::FmChannel &channel)
+{
+    audio::setTransmitting(true);
+    return fm->transmit(channel, powerLevel);
+}
+
+void unkeyTransmitter()
+{
+    fm->endTransmit();
+    audio::setTransmitting(false);
+}
+
 void setSpeaker(bool open)
 {
     if (open == speakerOpen) {
@@ -1070,9 +1084,9 @@ CallStart startDigitalTransmit(services::FmChannel channel)
     if (!logic::transmitPermitted(transmitPermit, dmrChannelUse())) {
         return refusedBusy("the channel is busy");
     }
-    const char *problem = fm->transmit(channel, powerLevel);
+    const char *problem = keyTransmitter(channel);
     if (problem != nullptr) {
-        fm->endTransmit();
+        unkeyTransmitter();
         logDmrRefused(problem, "TX refused");
         receive();
         return CallStart::Refused;
@@ -1086,7 +1100,7 @@ CallStart startDigitalTransmit(services::FmChannel channel)
         ok = b.startDigitalCall(dmrSettings, callLc, channel.transmitHz, dmrRepeater && timingFound, powerLevel);
     });
     if (!ok) {
-        fm->endTransmit();
+        unkeyTransmitter();
         logDmrRefused("the baseband refused", "TX refused");
         showTransmitting(false);
         receive();
@@ -1214,14 +1228,14 @@ Wake wakeRepeater(int tries, const char *&problem)
     bool answered = false;
     withBaseband([&](auto &b) {
         for (int t = 0; t < tries && !answered && !pttReleasedMeanwhile(); ++t) {
-            problem = fm->transmit(wake, powerLevel);
+            problem = keyTransmitter(wake);
             if (problem != nullptr) {
-                fm->endTransmit();
+                unkeyTransmitter();
                 return;
             }
             showTransmitting(true);
             const bool sent = b.wakeRepeater(dmrSettings, id) && awaitDmrEvent(services::dmr::Event::Kind::AllSent, DmrEndMs);
-            fm->endTransmit();
+            unkeyTransmitter();
             showTransmitting(false);
             const bool listening = sent && b.setDigital(dmrSettings, fmChannel.receiveHz, dmrTransmitHz(), dmrRepeater) &&
                 fm->receive(fmChannel, 1) == nullptr;
@@ -1347,9 +1361,9 @@ void startTransmit()
         b.setWorkMode(services::BasebandWorkMode::Transmit);
     });
     channel.transmitTone = transmitTone;
-    const char *problem = fm->transmit(channel, powerLevel);
+    const char *problem = keyTransmitter(channel);
     if (problem != nullptr) {
-        fm->endTransmit();
+        unkeyTransmitter();
         withBaseband([](auto &b) { b.setMicrophone(false); });
         log::error("fm") << "transmit refused at " << mhz(channel.transmitHz).view() << " MHz: " << problem;
         ui::post(ui::Notice{"TX refused"});
@@ -1381,7 +1395,7 @@ void stopTransmit(const char *why)
             log::warning("dmr") << "the terminator did not finish in time";
         }
     }
-    fm->endTransmit();
+    unkeyTransmitter();
     withBaseband([](auto &b) { b.setMicrophone(false); });
     transmitting = false;
     // A reply may follow: the gap between overs counts from here.

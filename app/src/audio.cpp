@@ -9,6 +9,8 @@
 #include "dmm/os/os.h"
 #include "dmm/services/log.h"
 
+#include <atomic>
+
 namespace dmm::app::audio {
 
 namespace {
@@ -19,6 +21,9 @@ using services::ToneStep;
 services::AudioHardware *hardware = nullptr;
 os::Task<320> audioTask;
 os::Queue<Message, 8> inbox;
+// Read on every pass, so a TransmitChanged lost to a full queue only
+// delays it.
+std::atomic<bool> transmitterOn{false};
 
 constexpr ToneStep KeyBeep[] = {{800, 80}};
 constexpr ToneStep RefusedBeep[] = {{400, 150}};
@@ -48,12 +53,18 @@ void audioMain(void *)
     while (!os::stopRequested()) {
         const std::uint32_t wait = speaker.update(os::nowMs());
         Message message;
-        if (!inbox.receive(message, wait == 0 ? IdleWaitMs : wait)) {
+        const bool received = inbox.receive(message, wait == 0 ? IdleWaitMs : wait);
+        speaker.setTransmitting(transmitterOn.load());
+        if (!received) {
             continue;
         }
         lib::visit(lib::Overload{
                        [&](const Beep &b) { speaker.play(steps(b.sound), volume, os::nowMs()); },
                        [&](const Tone &t) {
+                           if (speaker.transmitting()) {
+                               log::info("audio") << "tone skipped: transmitting";
+                               return;
+                           }
                            const ToneStep step{t.hz, t.ms};
                            speaker.play({&step, 1}, volume > 0 ? volume : 1, os::nowMs());
                            log::info("audio") << "tone " << t.hz << " Hz, " << t.ms << " ms at level " << (volume > 0 ? volume : 1);
@@ -70,6 +81,7 @@ void audioMain(void *)
                            speaker.setReceiveAudio(r.on);
                            log::info("audio") << "receive audio " << (r.on ? "on" : "off");
                        },
+                       [](const TransmitChanged &) {},
                    },
             message);
     }
@@ -86,6 +98,12 @@ void start(services::AudioHardware &h)
 bool post(const Message &message)
 {
     return hardware != nullptr && inbox.send(message);
+}
+
+void setTransmitting(bool on)
+{
+    transmitterOn.store(on);
+    post(TransmitChanged{});
 }
 
 } // namespace dmm::app::audio
