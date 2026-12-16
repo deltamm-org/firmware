@@ -892,6 +892,14 @@ bool pttReleasedMeanwhile()
     return false;
 }
 
+// The call or wake-up being set up is no longer asked for: its PTT went up,
+// or another channel was asked for. Nothing may go on the air on this
+// channel for it then; the next loop turn takes the new channel.
+bool setUpCancelled()
+{
+    return pttReleasedMeanwhile() || channelAsked.waiting();
+}
+
 // Messages that end a search early; the call a search was for then stays
 // off the air.
 bool cutsSearch(const Message &m)
@@ -990,14 +998,17 @@ CallStart refusedBusy(const char *why)
     return CallStart::Refused;
 }
 
-// PTT went up while the call was being set up: nothing goes on the air.
-// @p retune: a wake-up left the receiver, which is tuned back.
-[[gnu::noinline]] CallStart releasedBeforeCall(bool retune)
+// PTT went up or the channel changed while the call was being set up:
+// nothing goes on the air. @p retune: a wake-up left the receiver, which is
+// tuned back. A call or carrier heard goes on being heard.
+[[gnu::noinline]] CallStart stoppedBeforeCall(bool retune)
 {
-    log::info("dmr") << "PTT: released before the call started";
+    log::info(fmChannel.digital ? "dmr" : "fm")
+        << "PTT: " << (pttReleasedMeanwhile() ? "released" : "channel changed") << " before the call started";
     if (retune) {
         receive();
     }
+    setSpeaker(fmChannel.digital ? call.active() : fm->receiving() && gateOpen());
     return CallStart::Refused;
 }
 
@@ -1016,6 +1027,10 @@ CallStart startDigitalTransmit(services::FmChannel channel)
     const os::Ticks listened = os::nowMs() - digitalSince;
     if (!timingFound && !carrierHeard && listened < CarrierReportMs) {
         awaitDmrEvent(services::dmr::Event::Kind::CarrierFound, CarrierReportMs - listened);
+    }
+    // Stopped during that wait: nothing is refused for the channel left.
+    if (setUpCancelled()) {
+        return stoppedBeforeCall(false);
     }
     if (!logic::transmitPermitted(transmitPermit, dmrChannelUse())) {
         return refusedBusy("the channel is busy");
@@ -1041,15 +1056,15 @@ CallStart startDigitalTransmit(services::FmChannel channel)
     // its carrier.
     if (dmrRepeater && !timingFound && carrierHeard) {
         const os::Ticks start = os::nowMs();
-        while (!timingFound && carrierHeard && !pttReleasedMeanwhile() && os::nowMs() - start < OnAirWaitMs) {
+        while (!timingFound && carrierHeard && !setUpCancelled() && os::nowMs() - start < OnAirWaitMs) {
             awaitDmrEvent(services::dmr::Event::Kind::SlotFound, DmrCarrierPollMs);
         }
         log::info("dmr") << "repeater on the air: timing "
                          << (timingFound ? "found" : carrierHeard ? "not found"
                                                                   : "not found, carrier gone");
     }
-    if (pttReleasedMeanwhile()) {
-        return releasedBeforeCall(false);
+    if (setUpCancelled()) {
+        return stoppedBeforeCall(false);
     }
     if (dmrRepeater && !timingFound && carrierHeard) {
         return refusedBusy("the repeater is on the air, its timing not found");
@@ -1058,8 +1073,8 @@ CallStart startDigitalTransmit(services::FmChannel channel)
     if (dmrRepeater && !timingFound) {
         const char *problem = nullptr;
         const Wake w = wakeRepeater(RepeaterWakeTries, problem);
-        if (pttReleasedMeanwhile()) {
-            return releasedBeforeCall(w != Wake::Answered);
+        if (setUpCancelled()) {
+            return stoppedBeforeCall(w != Wake::Answered);
         }
         if (w == Wake::Refused) {
             logDmrRefused(problem, "TX refused");
@@ -1243,7 +1258,7 @@ Wake wakeRepeater(int tries, const char *&problem)
     const std::uint32_t id = ownDmrId();
     bool answered = false;
     withBaseband([&](auto &b) {
-        for (int t = 0; t < tries && !answered && !pttReleasedMeanwhile(); ++t) {
+        for (int t = 0; t < tries && !answered && !setUpCancelled(); ++t) {
             problem = keyTransmitter(wake);
             if (problem != nullptr) {
                 unkeyTransmitter();
@@ -1269,7 +1284,7 @@ Wake wakeRepeater(int tries, const char *&problem)
     if (problem != nullptr) {
         return Wake::Refused;
     }
-    return pttReleasedMeanwhile() ? Wake::Stopped : Wake::NoAnswer;
+    return setUpCancelled() ? Wake::Stopped : Wake::NoAnswer;
 }
 
 services::roaming::LevelMean readLevel()
@@ -1329,6 +1344,12 @@ void startRoamingCall()
 void startTransmit()
 {
     if (transmitting) {
+        return;
+    }
+    // Taking the channel or waking the receiver may have taken a while. A
+    // set-up stopped by then is not refused for the channel being left.
+    if (setUpCancelled()) {
+        stoppedBeforeCall(false);
         return;
     }
     if (receiveRefusal != nullptr) {
@@ -1575,10 +1596,10 @@ void applyChannel(const UseChannel &u)
     roam::show(false);
 }
 
-// Acts on the PTT key's latest state.
-void followPtt()
+// Acts on the PTT key's latest state, @p action from pttKey.next().
+void followPtt(logic::PttKey::Action action)
 {
-    switch (pttKey.next()) {
+    switch (action) {
     case logic::PttKey::Action::None:
         return;
     case logic::PttKey::Action::Stop:
@@ -1803,7 +1824,14 @@ void radioMain(void *)
         if (got) {
             handle(m);
         }
-        followPtt();
+        // The UI asks for the channel shown before it presses PTT: one asked
+        // for since the channel above was taken is taken before a press, so
+        // that the call goes out on the channel shown, not the previous one.
+        const logic::PttKey::Action ptt = pttKey.next();
+        if (ptt == logic::PttKey::Action::Start && channelAsked.take(channelTaken)) {
+            applyChannel(channelTaken);
+        }
+        followPtt(ptt);
         if (pttTimed && static_cast<std::int32_t>(os::nowMs() - pttReleaseAt) >= 0) {
             pttTimed = false;
             stopTransmit("console PTT time");
