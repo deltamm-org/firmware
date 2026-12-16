@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <iterator>
+#include <type_traits>
 
 namespace dmm::services {
 
@@ -22,17 +23,39 @@ static_assert(Preferences + PreferencesRecordBytes <= ChannelBanks + 0x20000 - 8
 
 // Backlight times by their codeplug index, in seconds.
 constexpr std::uint16_t BacklightTimes[] = {0, 5, 10, 15, 20, 25, 30, 60, 120, 180, 240, 300, 900, 1800, 2700, 3600};
-// The GPS systems in the extended general settings.
-constexpr std::uint32_t GpsSystemsAt = SettingsExtension + 0x35;
 
 std::uint8_t clampTo(int v, int low, int high)
 {
     return static_cast<std::uint8_t>(std::clamp(v, low, high));
 }
 
+// Puts into @p out the bytes @p read with the values of @p now encoded over
+// them, except where @p now encodes to the same byte as @p before, the
+// values decoded from @p read: there @p out keeps the byte as read. So a
+// value not changed on the radio stays as the codeplug holds it, even one
+// outside the radio's range, and a changed one is written in range. A byte
+// is kept or written whole, so values sharing a byte must each read back
+// as stored (on/off bits do); otherwise a change of one would bring the
+// others into range too.
+template <std::size_t N, typename Values, typename Encode>
+void encodeChanged(const Values &before, const Values &now, Encode encode,
+    std::type_identity_t<std::span<const std::uint8_t, N>> read, std::span<std::uint8_t, N> out,
+    std::span<std::uint8_t, N> scratch)
+{
+    std::copy(read.begin(), read.end(), out.begin());
+    encode(now, out);
+    std::copy(read.begin(), read.end(), scratch.begin());
+    encode(before, scratch);
+    for (std::size_t i = 0; i < N; ++i) {
+        if (out[i] == scratch[i]) {
+            out[i] = read[i];
+        }
+    }
+}
+
 // The general settings' bytes for the values the radio changes; the other
 // bytes stay as they are.
-void encodeSettings(const CodeplugSettings &s, std::span<std::uint8_t, 0x100> b)
+void encodeSettings(const CodeplugSettings &s, std::span<std::uint8_t, SettingsBytes> b)
 {
     b[0x09] = clampTo(s.squelchA, 0, 5);
     b[0x0A] = clampTo(s.squelchB, 0, 5);
@@ -54,6 +77,13 @@ void encodeSettings(const CodeplugSettings &s, std::span<std::uint8_t, 0x100> b)
     b[0x30] = clampTo(s.timeZoneMinutes / 30 + 24, 0, 52);
     b[0xDC] = s.roaming.zone;
     b[0xE7] = s.roaming.automatic ? 1 : 0;
+}
+
+// The extended general settings' bytes for the values the radio changes.
+void encodeSettingsExtension(const CodeplugSettings &s, std::span<std::uint8_t, SettingsExtensionBytes> b)
+{
+    // The GPS mode 0..6 is one less than the systems' bits.
+    b[0x35] = clampTo(s.gpsSystems - 1, 0, 6);
 }
 
 // A channel's stored power: 0 low, 1 mid, 2 high, 3 turbo.
@@ -89,6 +119,18 @@ unsigned storedSquelchMode(SquelchMode mode)
         return 4;
     }
     return 0;
+}
+
+// A channel's bytes for the values set: power at bits 2..3, squelch mode at
+// bits 4..6.
+void encodeChannel(const KeptChannel &v, std::span<std::uint8_t, ChannelBytes> b)
+{
+    if (v.power) {
+        b[0x08] = static_cast<std::uint8_t>((b[0x08] & ~0x0Cu) | storedPower(*v.power) << 2);
+    }
+    if (v.squelchMode) {
+        b[0x19] = static_cast<std::uint8_t>((b[0x19] & ~0x70u) | storedSquelchMode(*v.squelchMode) << 4);
+    }
 }
 
 std::uint32_t channelAddress(std::uint16_t index)
@@ -196,15 +238,19 @@ void D878Uv2SettingsStore::addPiece(std::uint32_t address, std::span<const std::
 // the codeplug could not be read.
 bool D878Uv2SettingsStore::collect()
 {
+    static_assert(sizeof m_settingsBytes == SettingsBytes && sizeof m_extensionBytes == SettingsExtensionBytes &&
+        sizeof m_channelBytes[0] == ChannelBytes);
     m_pieceCount = 0;
     if (m_settings || m_zone[0] || m_zone[1]) {
-        const std::span read(m_read, sizeof m_settingsBytes);
+        const auto read = std::span(m_read).first<SettingsBytes>();
         if (!readable(m_codeplug.read(Settings, read))) {
             return false;
         }
-        std::copy(read.begin(), read.end(), std::begin(m_settingsBytes));
         if (m_settings) {
-            encodeSettings(*m_settings, m_settingsBytes);
+            encodeChanged(decodeSettings(read), *m_settings, encodeSettings, read,
+                std::span(m_settingsBytes), std::span(m_scratch).first<SettingsBytes>());
+        } else {
+            std::copy(read.begin(), read.end(), std::begin(m_settingsBytes));
         }
         for (int side = 0; side < 2; ++side) {
             if (m_zone[side]) {
@@ -230,15 +276,19 @@ bool D878Uv2SettingsStore::collect()
             addPiece(at, m_selection[side]);
         }
     }
-    if (m_settings) {
-        // The mode 0..6 is one less than the systems' bits.
-        std::uint8_t read = 0;
-        if (!readable(m_codeplug.read(GpsSystemsAt, std::span(&read, 1)))) {
+    // GPS systems not read at start-up are the default: written only once
+    // chosen on the radio.
+    if (m_settings && m_settings->gpsSystemsRead) {
+        const auto read = std::span(m_read).first<SettingsExtensionBytes>();
+        if (!readable(m_codeplug.read(SettingsExtension, read))) {
             return false;
         }
-        m_extension[0] = clampTo(m_settings->gpsSystems - 1, 0, 6);
-        if (read != m_extension[0]) {
-            addPiece(GpsSystemsAt, m_extension);
+        CodeplugSettings before;
+        decodeSettingsExtension(read, before);
+        encodeChanged(before, *m_settings, encodeSettingsExtension, read, std::span(m_extensionBytes),
+            std::span(m_scratch).first<SettingsExtensionBytes>());
+        if (!std::equal(read.begin(), read.end(), std::begin(m_extensionBytes))) {
+            addPiece(SettingsExtension, m_extensionBytes);
         }
     }
     if (m_preferences) {
@@ -253,23 +303,26 @@ bool D878Uv2SettingsStore::collect()
     }
     for (std::size_t i = 0; i < m_channelCount; ++i) {
         const ChannelValues &c = m_channels[i];
-        auto &bytes = m_channelBytes[i];
         const std::uint32_t at = channelAddress(c.index);
-        const std::span read(m_read, sizeof bytes);
+        const auto read = std::span(m_read).first<ChannelBytes>();
         if (!readable(m_codeplug.read(at, read))) {
             return false;
         }
-        std::copy(read.begin(), read.end(), std::begin(bytes));
-        // Power at bits 2..3, squelch mode at bits 4..6; only the values
-        // changed on the radio are written.
+        KeptChannel before;
+        if (const auto channel = decodeChannel(read)) {
+            before = KeptChannel{channel->power, channel->squelchMode};
+        }
+        KeptChannel now = before;
         if (c.values.power) {
-            bytes[0x08] = static_cast<std::uint8_t>((read[0x08] & ~0x0Cu) | storedPower(*c.values.power) << 2);
+            now.power = c.values.power;
         }
         if (c.values.squelchMode) {
-            bytes[0x19] = static_cast<std::uint8_t>((read[0x19] & ~0x70u) | storedSquelchMode(*c.values.squelchMode) << 4);
+            now.squelchMode = c.values.squelchMode;
         }
-        if (!std::equal(read.begin(), read.end(), std::begin(bytes))) {
-            addPiece(at, bytes);
+        encodeChanged(before, now, encodeChannel, read, std::span(m_channelBytes[i]),
+            std::span(m_scratch).first<ChannelBytes>());
+        if (!std::equal(read.begin(), read.end(), std::begin(m_channelBytes[i]))) {
+            addPiece(at, m_channelBytes[i]);
         }
     }
     std::sort(m_pieces, m_pieces + m_pieceCount, [](const Piece &a, const Piece &b) { return a.address < b.address; });

@@ -128,7 +128,11 @@ struct CodeplugSettings
     std::uint8_t fmMicrophoneLevel = 2; // FM microphone gain, 0..4 (shown 1..5)
     bool gps = false;                   // GPS receiver on
     std::uint8_t gpsSystems = 3;        // satellite systems, gps_systems bits
-    std::int16_t timeZoneMinutes = 0;   // local time minus UTC
+    /// False when the codeplug's GPS systems could not be read: gpsSystems
+    /// is then the default, and the settings store leaves the codeplug's
+    /// as they are until the systems are chosen on the radio.
+    bool gpsSystemsRead = true;
+    std::int16_t timeZoneMinutes = 0; // local time minus UTC
     RoamingSettings roaming;
     /// The side keys' functions on a short and a long press.
     KeyFunction sideShort[SideKeys] = {};

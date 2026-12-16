@@ -317,6 +317,8 @@ std::optional<CodeplugSettings> D878Uv2Codeplug::settings()
     std::uint8_t e[SettingsExtensionBytes];
     if (readable(read(SettingsExtension, e))) {
         decodeSettingsExtension(e, s);
+    } else {
+        s.gpsSystemsRead = false;
     }
     return s;
 }

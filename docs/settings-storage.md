@@ -39,9 +39,17 @@ VFO and the console's other commands (`lock ...`, `light`, `fm ...`,
 ## When it is written
 
 - Once nothing has changed for `D878Uv2SettingsStore::QuietMs`, the
-  store reads the parts concerned and writes only the bytes that differ,
-  all in one write, in rising address order. A run of changes costs one
-  write; a value set back to what the codeplug holds costs none.
+  store reads the parts concerned (the general settings, a side's zone
+  channel selection, the extended general settings, the preferences
+  record, a channel's record) and writes each part whole if any byte of
+  it differs, all in one write, in rising address order; a part with no
+  byte changed is not written. A run of changes costs one write; a value
+  set back to what the codeplug holds costs none.
+- A value the radio did not change stays as the codeplug holds it, even
+  one outside the radio's range (from another codeplug tool, or
+  damaged); a value changed on the radio is written in range. GPS
+  systems the radio could not read at start-up are written only once
+  chosen in the menu.
 - Values are kept for up to `D878Uv2SettingsStore::MaxKeptChannels`
   channels until they are written; a later change on a kept channel
   replaces the value changed. Only the values changed on the radio are
@@ -156,10 +164,16 @@ meaning, which a new field never needs.
 1. Decode the field in `decodeSettings` (`d878uv2_codeplug.cpp`) into
    `CodeplugSettings`.
 2. Encode it in `encodeSettings` (`d878uv2_settings_store.cpp`), changing
-   only the field's own bits, and name it in `keepSettings`'s list.
+   only the field's own bits, and name it in `keepSettings`'s list. A
+   field of the extended general settings goes in
+   `decodeSettingsExtension` and `encodeSettingsExtension` instead. The
+   store keeps or writes a byte whole, so a field sharing a byte with
+   another must read back exactly as stored (on/off bits do); otherwise
+   a change of one brings the other into range.
 3. In `app/src/ui.cpp`, set it in `keepSettings()` from the radio's
    current value and call that where the value changes; for a menu row,
    `keptIn` returns `Kept::Settings` for its item.
 
 A value in a part the store does not read yet needs its own piece in
-`D878Uv2SettingsStore::collect` and room for it in `MaxPieces`.
+`D878Uv2SettingsStore::collect`, built with `encodeChanged` so values not
+changed on the radio stay as read, and room for it in `MaxPieces`.

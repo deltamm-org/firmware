@@ -432,6 +432,9 @@ std::uint8_t batterySave = 0;
 GpsState gpsState;
 bool gpsAtStart = false;
 std::uint8_t gpsSystems = services::gps_systems::Gps | services::gps_systems::Beidou;
+// False while gpsSystems is the default because the codeplug's could not
+// be read, until the systems are chosen in the menu.
+bool gpsSystemsRead = true;
 // Local time minus UTC, from the codeplug, in half-hour steps.
 int timeZoneMinutes = 0;
 
@@ -858,6 +861,7 @@ void uiMain(void *)
             radio::post(radio::FmMicrophoneLevel{selector.settings().fmMicrophoneLevel});
             gpsAtStart = selector.settings().gps;
             gpsSystems = selector.settings().gpsSystems;
+            gpsSystemsRead = selector.settings().gpsSystemsRead;
             timeZoneMinutes = selector.settings().timeZoneMinutes;
             const services::RoamingSettings &roaming = selector.settings().roaming;
             roamingZone = roaming.zone;
@@ -1272,6 +1276,7 @@ void uiMain(void *)
         }
         s.gps = gpsAtStart;
         s.gpsSystems = gpsSystems;
+        s.gpsSystemsRead = gpsSystemsRead;
         s.timeZoneMinutes = static_cast<std::int16_t>(timeZoneMinutes);
         s.roaming.zone = roamingZone;
         s.roaming.automatic = autoRoaming;
@@ -1443,6 +1448,9 @@ void uiMain(void *)
     // The value chosen in the menu takes effect at once and is kept in the
     // codeplug.
     auto applyMenuValue = [&](menu::Item item, std::int32_t value) {
+        if (item == menu::Item::GpsSystems) {
+            gpsSystemsRead = true;
+        }
         useMenuValue(item, value);
         switch (menu::keptIn(item)) {
         case menu::Kept::Settings:

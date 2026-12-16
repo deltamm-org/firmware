@@ -16,6 +16,7 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 using dmm::drivers::storage::SpiNand;
@@ -40,7 +41,7 @@ void noDelay(unsigned) {}
 constexpr std::uint32_t BlockBytes = 0x20000;
 constexpr std::uint32_t Settings = 0x02500000;
 constexpr std::uint32_t ZoneSelections = Settings + 0x100;
-constexpr std::uint32_t GpsSystems = Settings + 0x1435;
+constexpr std::uint32_t SettingsExtension = Settings + 0x1400;
 constexpr std::uint32_t Channels = 0x00800000;
 constexpr std::uint32_t Preferences = 0x0081E000;
 constexpr std::uint32_t ZoneChannels = 0x01000000;
@@ -167,7 +168,7 @@ TEST_CASE("settings store: kept settings are written after a quiet time, in thei
     CHECK(r.store.flush(1000 + D878Uv2SettingsStore::QuietMs) == SaveResult::Saved);
     CHECK_FALSE(r.store.pending());
     REQUIRE(r.writes.size() == 1);
-    CHECK(r.writes[0] == std::vector<std::uint32_t>{Settings, GpsSystems});
+    CHECK(r.writes[0] == std::vector<std::uint32_t>{Settings, SettingsExtension});
 
     const CodeplugSettings t = *r.codeplug.settings();
     CHECK(t.squelchA == 4);
@@ -449,6 +450,152 @@ TEST_CASE("settings store: a squelch mode change leaves the channel's power as i
     expected[0x19] = 0x80 | 1 << 4;
     CHECK(r.channelBytes(1) == expected);
     CHECK(r.codeplug.channel(1)->power == PowerLevel::High);
+}
+
+namespace {
+
+// A general setting held outside the radio's range: the bytes put in the
+// codeplug, the byte to look at, a change of that setting on the radio and
+// the byte the change gives.
+struct OutOfRange
+{
+    const char *name;
+    std::vector<std::pair<std::uint32_t, std::uint8_t>> put;
+    std::uint32_t address;
+    std::function<void(CodeplugSettings &)> change;
+    std::uint8_t written;
+};
+
+std::vector<OutOfRange> outOfRangeCases()
+{
+    return {
+        {"squelch A", {{Settings + 0x09, 9}}, Settings + 0x09, [](CodeplugSettings &s) { s.squelchA = 4; }, 4},
+        {"squelch B", {{Settings + 0x0A, 9}}, Settings + 0x0A, [](CodeplugSettings &s) { s.squelchB = 0; }, 0},
+        {"auto key lock", {{Settings + 0x02, 2}, {Settings + 0x37, 3}}, Settings + 0x02,
+            [](CodeplugSettings &s) { s.keyLock.autoLockMs = 0; }, 0},
+        {"menu exit time", {{Settings + 0x02, 1}, {Settings + 0x37, 15}}, Settings + 0x37,
+            [](CodeplugSettings &s) { s.keyLock.autoLockMs = 10'000; }, 1},
+        {"battery save", {{Settings + 0x0B, 5}}, Settings + 0x0B, [](CodeplugSettings &s) { s.batterySave = 2; }, 2},
+        {"brightness", {{Settings + 0x26, 7}}, Settings + 0x26, [](CodeplugSettings &s) { s.backlightLevel = 2; }, 1},
+        {"backlight time", {{Settings + 0x27, 20}}, Settings + 0x27, [](CodeplugSettings &s) { s.backlightS = 60; }, 7},
+        {"GPS", {{Settings + 0x28, 2}}, Settings + 0x28, [](CodeplugSettings &s) { s.gps = false; }, 0},
+        {"time zone", {{Settings + 0x30, 60}}, Settings + 0x30, [](CodeplugSettings &s) { s.timeZoneMinutes = 60; },
+            26},
+        {"roaming zone", {{Settings + 0xDC, 0x80}}, Settings + 0xDC, [](CodeplugSettings &s) { s.roaming.zone = 3; },
+            3},
+        {"auto roaming", {{Settings + 0xE7, 2}}, Settings + 0xE7,
+            [](CodeplugSettings &s) { s.roaming.automatic = true; }, 1},
+        {"GPS systems", {{SettingsExtension + 0x35, 9}}, SettingsExtension + 0x35,
+            [](CodeplugSettings &s) { s.gpsSystems = 7; }, 6},
+    };
+}
+
+} // namespace
+
+TEST_CASE("settings store: a general setting outside the radio's range stays as it is when another one changes")
+{
+    for (const OutOfRange &c : outOfRangeCases()) {
+        INFO(std::string(c.name));
+        Radio r;
+        for (const auto &[address, value] : c.put) {
+            r.chip.put(address, {value});
+        }
+        const std::uint8_t before = r.byte(c.address);
+        CodeplugSettings s = *r.codeplug.settings();
+        s.keyLock.knob = true;
+        r.store.keepSettings(s, 0);
+        CHECK(r.store.flush(D878Uv2SettingsStore::QuietMs) == SaveResult::Saved);
+        CHECK(r.codeplug.settings()->keyLock.knob);
+        CHECK(r.byte(c.address) == before);
+        for (const auto &[address, value] : c.put) {
+            CHECK(r.byte(address) == value);
+        }
+    }
+}
+
+TEST_CASE("settings store: a general setting outside the radio's range is written in range when it changes")
+{
+    for (const OutOfRange &c : outOfRangeCases()) {
+        INFO(std::string(c.name));
+        Radio r;
+        for (const auto &[address, value] : c.put) {
+            r.chip.put(address, {value});
+        }
+        CodeplugSettings s = *r.codeplug.settings();
+        c.change(s);
+        r.store.keepSettings(s, 0);
+        CHECK(r.store.flush(D878Uv2SettingsStore::QuietMs) == SaveResult::Saved);
+        CHECK(r.byte(c.address) == c.written);
+    }
+}
+
+TEST_CASE("settings store: a GPS systems change leaves the rest of the extended settings as they are")
+{
+    Radio r;
+    std::vector<std::uint8_t> e(0x44);
+    for (std::size_t i = 0; i < e.size(); ++i) {
+        e[i] = static_cast<std::uint8_t>(0xA5 ^ i);
+    }
+    e[0x35] = 1;
+    e[0x43] = 9; // a microphone level outside the radio's range
+    r.chip.put(SettingsExtension, e);
+    CodeplugSettings s = *r.codeplug.settings();
+    s.gpsSystems = 5;
+    r.store.keepSettings(s, 0);
+    CHECK(r.store.flush(D878Uv2SettingsStore::QuietMs) == SaveResult::Saved);
+    REQUIRE(r.writes.size() == 1);
+    CHECK(r.writes[0] == std::vector<std::uint32_t>{SettingsExtension});
+    e[0x35] = 4;
+    for (std::size_t i = 0; i < e.size(); ++i) {
+        CAPTURE(i);
+        CHECK(r.byte(SettingsExtension + static_cast<std::uint32_t>(i)) == e[i]);
+    }
+}
+
+TEST_CASE("settings store: GPS systems not read at start-up are written only once chosen on the radio")
+{
+    Radio r;
+    r.chip.put(SettingsExtension + 0x35, {4});
+    CodeplugSettings s = *r.codeplug.settings();
+    CHECK(s.gpsSystemsRead);
+    // As if the extended settings could not be read: the default systems.
+    s.gpsSystemsRead = false;
+    s.gpsSystems = CodeplugSettings{}.gpsSystems;
+    s.squelchA = 4;
+    r.store.keepSettings(s, 0);
+    CHECK(r.store.flush(D878Uv2SettingsStore::QuietMs) == SaveResult::Saved);
+    REQUIRE(r.writes.size() == 1);
+    CHECK(r.writes[0] == std::vector<std::uint32_t>{Settings});
+    CHECK(r.byte(SettingsExtension + 0x35) == 4);
+    CHECK(r.codeplug.settings()->squelchA == 4);
+
+    // Chosen in the menu.
+    s.gpsSystemsRead = true;
+    r.store.keepSettings(s, 10'000);
+    CHECK(r.store.flush(10'000 + D878Uv2SettingsStore::QuietMs) == SaveResult::Saved);
+    CHECK(r.byte(SettingsExtension + 0x35) == 2);
+}
+
+TEST_CASE("settings store: a channel's unused squelch mode stays as it is unless changed")
+{
+    for (std::uint8_t stored = 5; stored < 8; ++stored) {
+        CAPTURE(stored);
+        Radio r;
+        const auto mode = static_cast<std::uint8_t>(0x80 | stored << 4 | 0x05);
+        r.chip.put(Channels + 0x40 + 0x19, {mode});
+        REQUIRE(r.codeplug.channel(1)->squelchMode == SquelchMode::Tone);
+        // The mode chosen again as it reads, then the power changed.
+        r.store.keepChannel(1, {std::nullopt, SquelchMode::Tone}, 0);
+        CHECK(r.store.flush(D878Uv2SettingsStore::QuietMs) == SaveResult::Unchanged);
+        r.store.keepChannel(1, {PowerLevel::High, SquelchMode::Tone}, 10'000);
+        CHECK(r.store.flush(10'000 + D878Uv2SettingsStore::QuietMs) == SaveResult::Saved);
+        CHECK(r.byte(Channels + 0x59) == mode);
+        CHECK(r.codeplug.channel(1)->power == PowerLevel::High);
+
+        r.store.keepChannel(1, {std::nullopt, SquelchMode::Carrier}, 20'000);
+        CHECK(r.store.flush(20'000 + D878Uv2SettingsStore::QuietMs) == SaveResult::Saved);
+        CHECK(r.byte(Channels + 0x59) == 0x85);
+    }
 }
 
 TEST_CASE("settings store: a channel's power and squelch mode changed one after the other are both kept")
