@@ -14,13 +14,20 @@ namespace dmm::app::system {
 /// Starts the system task: power, watchdog, battery, auto power-off.
 void start(Platform &platform);
 
-/// A key or knob was used: restarts the auto power-off countdown.
+/// A key or knob was used: restarts the auto power-off countdown and
+/// battery save's idle time.
 void noteActivity();
 
-/// How long since a key or knob was last used.
+/// The radio is in use, such as a key still held or data from the PC:
+/// restarts the auto power-off countdown only, so battery save is left as
+/// it is (a key held or stuck down does not keep the receiver awake).
+void noteUse();
+
+/// How long since noteActivity() or noteUse() was last called.
 os::Ticks idleForMs();
 
-/// Minutes without activity before the radio switches itself off; 0 = never.
+/// Minutes without use before the radio switches itself off; 0 = never.
+/// Longer than services::AutoPowerOff::MaxMinutes counts as that.
 void setAutoPowerOffMinutes(int minutes);
 
 /// Stops feeding the watchdog, so it restarts the radio (console test).

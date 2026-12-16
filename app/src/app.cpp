@@ -494,7 +494,7 @@ void runCommand(std::string_view command)
         if (minutes == 0) {
             log::info("console") << "auto power-off disabled";
         } else {
-            log::info("console") << "auto power-off after " << minutes << " min without a key or knob";
+            log::info("console") << "auto power-off after " << minutes << " min without use";
         }
     } else if (const int seconds = numberAfter(command, "light time "); seconds >= 0 && seconds <= 3600) {
         ui::post(ui::BacklightTime{static_cast<std::uint16_t>(seconds)});
@@ -629,6 +629,8 @@ void serveData(services::DataLink &link)
         if (n == 0) {
             return;
         }
+        // A PC reading or writing the radio is use, for auto power-off.
+        system::noteUse();
         const os::Ticks now = os::nowMs();
         const bool programmingBefore = programming != nullptr && programming->active(now);
         if (programming != nullptr) {
