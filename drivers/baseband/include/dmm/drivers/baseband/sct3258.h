@@ -195,6 +195,8 @@ public:
     /// False when there is none. Longer reports are cut to ReportBytes.
     bool nextReport(Packet &out);
     static constexpr std::size_t ReportBytes = 48;
+    /// Drops the reports requests set aside, unread.
+    void dropReports() { m_reports.clear(); }
 
 private:
     int m_lastFrameReply = -1;

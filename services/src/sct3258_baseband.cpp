@@ -390,6 +390,10 @@ bool Sct3258Baseband::setDigital(
     if (m_chip.control(work) != 0 || m_chip.control(Sct3258::TypeDmr, slot) != 0 || m_chip.control(carrier) != 0) {
         return false;
     }
+    // The carrier ready command restarts the chip's carrier detection, so a
+    // carrier on the new frequency is reported afresh. The reports set aside
+    // during the set-up came before it, from the reception left.
+    m_chip.dropReports();
     m_digitalSet = true;
     m_digitalTrimsSent = trims;
     m_colourCodeSent = cc[1];

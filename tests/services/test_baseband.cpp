@@ -338,6 +338,32 @@ TEST_CASE("a slot's sync search restarts only on a digital reception")
     CHECK_FALSE(baseband.searchSlot(1));
 }
 
+TEST_CASE("a digital retune starts with no carrier heard: reports from before it are dropped")
+{
+    using Kind = dmm::services::dmr::Event::Kind;
+    FakeSct3258 chip;
+    FakeBoard board;
+    Sct3258 sct(chip, noDelay);
+    Sct3258Baseband baseband(sct, board, Blob, TestAudio, testTrims);
+    REQUIRE(baseband.start());
+    dmm::services::dmr::ChannelSettings settings;
+    settings.slot = 1;
+    REQUIRE(baseband.setDigital(settings, 433'450'000, 433'450'000, true));
+
+    chip.queue(0x30, {0x1B, 0x0C});                  // carrier found, not read before the retune
+    chip.reportsBeforeReply = {{0x30, {0x1B, 0x0C}}, // and again during it
+        {0x30, {0x7F, 0xA9}}};                       // with the repeater's timing
+    REQUIRE(baseband.setDigital(settings, 434'000'000, 434'000'000, true));
+    dmm::services::dmr::Event e;
+    CHECK_FALSE(baseband.nextEvent(e));
+
+    // A carrier on the new frequency is reported.
+    chip.queue(0x30, {0x1B, 0x0C});
+    REQUIRE(baseband.nextEvent(e));
+    CHECK(e.kind == Kind::CarrierFound);
+    CHECK_FALSE(baseband.nextEvent(e));
+}
+
 TEST_CASE("the chip's reports become DMR events")
 {
     using Kind = dmm::services::dmr::Event::Kind;

@@ -107,6 +107,8 @@ bool callIgnored = false;
 constexpr std::uint32_t AllCallId = 0xFFFFFF;
 // The repeater's carrier is heard now.
 bool carrierHeard = false;
+// When the DMR reception last started.
+os::Ticks digitalSince = 0;
 bool timingSeen = false;
 // The level of the signal last heard, read twice a second while one is
 // there; signalAt is 0 until the first.
@@ -171,6 +173,9 @@ constexpr os::Ticks RepeaterWakeMs = 360;
 constexpr os::Ticks OnAirWaitMs = 2000;
 // Reports this soon after a retune may still come from the frequency left.
 constexpr os::Ticks StaleMs = 20;
+// A carrier already on the air when a DMR reception starts is reported
+// within this long.
+constexpr os::Ticks CarrierReportMs = 100;
 // A level is the mean of this many reads, far enough apart that in fading
 // they differ.
 constexpr int LevelReads = 3;
@@ -491,16 +496,25 @@ std::uint32_t dmrTransmitHz()
     return fmChannel.transmitHz != 0 ? fmChannel.transmitHz : fmChannel.receiveHz;
 }
 
-// Tunes to the DMR channel and lets the baseband listen.
-void dmrReceive()
+// Nothing heard on the DMR reception yet: the carrier, the repeater's
+// timing and its inbound channel are reported afresh.
+void forgetHeard()
 {
-    endCall("left");
-    setSpeaker(false);
+    carrierHeard = false;
     timingFound = false;
     updateActivity();
     timingSeen = false;
     inbound.reset();
     burstColourCode = NoColourCode;
+}
+
+// Tunes to the DMR channel and lets the baseband listen. The reception
+// starts with nothing heard; the baseband drops what it heard before.
+void dmrReceive()
+{
+    endCall("left");
+    setSpeaker(false);
+    forgetHeard();
     if (system::calibration() == nullptr) {
         channelUsed = false;
         logDmr("receive refused: no calibration loaded");
@@ -516,6 +530,7 @@ void dmrReceive()
     }
     bool ok = !HasBaseband;
     withBaseband([&ok](auto &b) { ok = b.setDigital(dmrSettings, fmChannel.receiveHz, dmrTransmitHz(), dmrRepeater); });
+    digitalSince = os::nowMs();
     if (!ok) {
         channelUsed = false;
     }
@@ -664,13 +679,8 @@ void onDmrEvent(const services::dmr::Event &e)
     case Kind::CarrierLost:
         log::debug("dmr") << (e.kind == Kind::CarrierFound ? "carrier found" : "carrier lost");
         if (e.kind == Kind::CarrierLost) {
-            carrierHeard = false;
             // A repeater that went quiet must be woken again before a call.
-            timingFound = false;
-            updateActivity();
-            timingSeen = false;
-            inbound.reset();
-            burstColourCode = NoColourCode;
+            forgetHeard();
             // A call for others is over with the carrier; one for us is
             // held.
             callIgnored = false;
@@ -988,6 +998,12 @@ CallStart startDigitalTransmit(services::FmChannel channel)
         logDmrRefused("outside the 2 m and 70 cm bands", "TX not allowed");
         return CallStart::Refused;
     }
+    // A reception just started has not reported a carrier on the air yet:
+    // the channel counts as quiet only once it had time to.
+    const os::Ticks listened = os::nowMs() - digitalSince;
+    if (!timingFound && !carrierHeard && listened < CarrierReportMs) {
+        awaitDmrEvent(services::dmr::Event::Kind::CarrierFound, CarrierReportMs - listened);
+    }
     if (!logic::transmitPermitted(transmitPermit, dmrChannelUse())) {
         return refusedBusy("the channel is busy");
     }
@@ -1144,7 +1160,6 @@ void leaveCall()
 Heard listenHere(os::Ticks carrierMs, os::Ticks timingMs, os::Ticks burstMs)
 {
     Heard h;
-    carrierHeard = false;
     dmrReceive();
     dropStaleReports(StaleMs);
     h.cut = searchInterrupted();
@@ -1162,7 +1177,6 @@ Heard listenHere(os::Ticks carrierMs, os::Ticks timingMs, os::Ticks burstMs)
 
 bool onAirHere(os::Ticks carrierMs)
 {
-    carrierHeard = false;
     dmrReceive();
     awaitDmrEvent(services::dmr::Event::Kind::CarrierFound, carrierMs);
     return carrierHeard && awaitDmrEvent(services::dmr::Event::Kind::SlotFound, FindSyncMs);
@@ -1368,7 +1382,9 @@ void bringUp()
         // A restart forgets the analog or digital set-up.
         if (fm->receiving() && system::calibration() != nullptr) {
             if (fmChannel.digital) {
+                forgetHeard();
                 b.setDigital(dmrSettings, fmChannel.receiveHz, dmrTransmitHz(), dmrRepeater);
+                digitalSince = os::nowMs();
             } else {
                 basebandAnalogReceive();
             }
