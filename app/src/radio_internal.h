@@ -33,8 +33,8 @@ std::uint8_t tunedColourCode();
 std::uint32_t ownDmrId();
 bool transmitAllowed(std::uint32_t hz);
 
-// Free for roaming: receiving, with no call, transmission or waiting
-// message.
+// Free for roaming: receiving, or refused the receive set-up here, with no
+// call, transmission or waiting message.
 bool canRoam();
 // Ends a call being heard and closes the speaker, before tuning away.
 void leaveCall();
@@ -46,6 +46,7 @@ bool searchInterrupted();
 struct Heard
 {
     bool cut = false;                       // a waiting message ended it first
+    bool refused = false;                   // the frequency is not received
     std::uint8_t colourCode = NoColourCode; // of a burst heard after slot timing
     services::roaming::LevelMean level;     // of the repeater whose burst it was
     int rssiDbm = 0;                        // the level read, also with nothing on the air

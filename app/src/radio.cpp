@@ -155,6 +155,10 @@ bool transmitting = false;
 services::Channel usedChannel;
 std::uint8_t usedSquelch = 0;
 bool channelUsed = false;
+// Why the current channel's receive set-up was refused; nullptr while it
+// receives, or when none was asked for. Meanwhile nothing is received and
+// PTT is refused.
+const char *receiveRefusal = nullptr;
 // FM transmit audio takes the transceiver's own microphone input; adding
 // the route through the baseband gives a delayed second copy.
 FmTransmitAudio::Route transmitAudio = FmTransmitAudio::Route::Direct;
@@ -357,14 +361,32 @@ void startFm()
     log::info("fm") << "transceiver found; microphone muted, idle";
 }
 
-[[gnu::noinline, gnu::cold]] void logFm(const char *what)
-{
-    log::error("fm") << what;
-}
-
 [[gnu::noinline, gnu::cold]] void logReceiveRefused(const char *problem)
 {
     log::error("fm") << "receive refused at " << mhz(fmChannel.receiveHz).view() << " MHz: " << problem;
+}
+
+// The notice is built in its own frame, kept out of the channel change.
+[[gnu::noinline, gnu::cold]] void showReceiveRefused()
+{
+    ui::post(ui::Notice{"RX refused"});
+}
+
+// A refused receive set-up leaves nothing received, not even the channel
+// before: the transceiver and the baseband idle, the speaker closed and no
+// carrier shown.
+void refuseReceive(const char *problem)
+{
+    receiveRefusal = problem;
+    channelUsed = false;
+    fm->idle();
+    setSpeaker(false);
+    showCarrier(false);
+    withBaseband([](auto &b) {
+        b.setCarrier(false);
+        b.setWorkMode(services::BasebandWorkMode::Idle);
+    });
+    logReceiveRefused(problem);
 }
 
 [[gnu::noinline]] void logReceiving()
@@ -375,17 +397,17 @@ void startFm()
                     << (toneSquelch() ? toneText(fmChannel.receiveTone).view() : std::string_view());
 }
 
-// The speaker's gate for the current channel.
+// The speaker's gate for the current channel. A refused channel's gate is
+// never open, not even with the squelch forced open.
 bool gateOpen()
 {
-    return toneSquelch() ? toneGate.open() : carrierGate.open();
+    return receiveRefusal == nullptr && (toneSquelch() ? toneGate.open() : carrierGate.open());
 }
 
 void fmReceive()
 {
     if (system::calibration() == nullptr) {
-        channelUsed = false;
-        logFm("receive refused: no calibration loaded");
+        refuseReceive("no calibration loaded");
         return;
     }
     const int level = squelchLevel < 1 ? 1 : squelchLevel;
@@ -397,11 +419,10 @@ void fmReceive()
     const bool dcs = fmChannel.receiveTone.kind == services::Tone::Kind::Dcs;
     toneGate.setCounts(ToneOpenPolls, dcs ? DcsClosePolls : CtcssClosePolls);
     if (problem != nullptr) {
-        channelUsed = false;
-        setSpeaker(false);
-        logReceiveRefused(problem);
+        refuseReceive(problem);
         return;
     }
+    receiveRefusal = nullptr;
     basebandAnalogReceive();
     logReceiving();
     setSpeaker(gateOpen());
@@ -410,11 +431,6 @@ void fmReceive()
 [[gnu::noinline]] void logCallEnd(const char *why, os::Ticks ms)
 {
     log::info("dmr") << "call " << why << " after " << ms / 100 / 10 << "." << ms / 100 % 10 << " s";
-}
-
-[[gnu::noinline, gnu::cold]] void logDmr(const char *what)
-{
-    log::error("dmr") << what;
 }
 
 [[gnu::noinline]] void logDmrReceiving(bool ok)
@@ -516,18 +532,17 @@ void dmrReceive()
     setSpeaker(false);
     forgetHeard();
     if (system::calibration() == nullptr) {
-        channelUsed = false;
-        logDmr("receive refused: no calibration loaded");
+        refuseReceive("no calibration loaded");
         return;
     }
     const char *problem = fm->receive(fmChannel, 1);
     saver.reset();
     carrierGate.reset();
     if (problem != nullptr) {
-        channelUsed = false;
-        logReceiveRefused(problem);
+        refuseReceive(problem);
         return;
     }
+    receiveRefusal = nullptr;
     bool ok = !HasBaseband;
     withBaseband([&ok](auto &b) { ok = b.setDigital(dmrSettings, fmChannel.receiveHz, dmrTransmitHz(), dmrRepeater); });
     digitalSince = os::nowMs();
@@ -835,7 +850,7 @@ bool awaitDmrEvent(services::dmr::Event::Kind kind, os::Ticks ms)
 
 bool carrierOnAir()
 {
-    if (!carrierHeard && fm->status().carrier) {
+    if (!carrierHeard && fm->receiving() && fm->status().carrier) {
         carrierHeard = true;
         log::debug("dmr") << "carrier on the air";
     }
@@ -912,7 +927,7 @@ bool searchInterrupted()
 bool canRoam()
 {
     return !transmitting && !call.active() && deferredCount == 0 && !pttKey.changed() && !channelAsked.waiting() &&
-        fm->receiving();
+        (fm->receiving() || receiveRefusal != nullptr);
 }
 
 [[gnu::noinline]] void logWakeTry(int attempt, bool sent, bool slow, bool answered)
@@ -1163,6 +1178,10 @@ Heard listenHere(os::Ticks carrierMs, os::Ticks timingMs, os::Ticks burstMs)
     dmrReceive();
     dropStaleReports(StaleMs);
     h.cut = searchInterrupted();
+    h.refused = receiveRefusal != nullptr;
+    if (h.refused) {
+        return h;
+    }
     if (!h.cut && awaitCarrier(carrierMs) && awaitDmrEvent(services::dmr::Event::Kind::SlotFound, timingMs)) {
         burstColourCode = NoColourCode;
         awaitDmrEvent(services::dmr::Event::Kind::Burst, burstMs);
@@ -1178,8 +1197,16 @@ Heard listenHere(os::Ticks carrierMs, os::Ticks timingMs, os::Ticks burstMs)
 bool onAirHere(os::Ticks carrierMs)
 {
     dmrReceive();
+    if (receiveRefusal != nullptr) {
+        return false;
+    }
     awaitDmrEvent(services::dmr::Event::Kind::CarrierFound, carrierMs);
     return carrierHeard && awaitDmrEvent(services::dmr::Event::Kind::SlotFound, FindSyncMs);
+}
+
+[[gnu::noinline, gnu::cold]] void logWakeNotSent()
+{
+    log::info("dmr") << "repeater wake-up not sent: its frequency is not received";
 }
 
 // Each try keys the transmitter for one wake-up block, the carrier on
@@ -1188,11 +1215,16 @@ bool onAirHere(os::Ticks carrierMs)
 // start: it gets as long as one already on the air.
 Wake wakeRepeater(int tries, const char *&problem)
 {
+    problem = nullptr;
+    // A repeater whose answer cannot be received is not keyed.
+    if (receiveRefusal != nullptr) {
+        logWakeNotSent();
+        return Wake::NoAnswer;
+    }
     services::FmChannel wake = callChannel();
     wake.continuous = true;
     const std::uint32_t id = ownDmrId();
     bool answered = false;
-    problem = nullptr;
     withBaseband([&](auto &b) {
         for (int t = 0; t < tries && !answered && !pttReleasedMeanwhile(); ++t) {
             problem = fm->transmit(wake, powerLevel);
@@ -1272,9 +1304,19 @@ void startRoamingCall()
     }
 }
 
+[[gnu::noinline, gnu::cold]] void logPttNotReceived()
+{
+    log::info("fm") << "PTT: the channel is not received (" << receiveRefusal << ")";
+}
+
 void startTransmit()
 {
     if (transmitting) {
+        return;
+    }
+    if (receiveRefusal != nullptr) {
+        logPttNotReceived();
+        showReceiveRefused();
         return;
     }
     if (!fm->receiving() || system::calibration() == nullptr) {
@@ -1506,6 +1548,9 @@ void applyChannel(const UseChannel &u)
     squelchLevel = u.squelch;
     roam::useChannel(c, u.chosen);
     receive();
+    if (receiveRefusal != nullptr) {
+        showReceiveRefused();
+    }
     roam::show(false);
 }
 
@@ -1568,6 +1613,7 @@ void handle(Message &message)
                    },
                    [](const FmIdle &) {
                        channelUsed = false;
+                       receiveRefusal = nullptr;
                        endCall("left");
                        fm->idle();
                        setSpeaker(false);
