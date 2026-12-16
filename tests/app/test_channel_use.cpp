@@ -5,6 +5,7 @@
 
 #include <doctest/doctest.h>
 
+using dmm::app::radio::keepsTransmission;
 using dmm::app::radio::receivesAlike;
 using dmm::services::Channel;
 using dmm::services::ChannelMode;
@@ -138,4 +139,66 @@ TEST_CASE("another frequency, mode, DMR setting or roaming changes receive")
     d = dmrChannel();
     d.roaming = true;
     CHECK_FALSE(receivesAlike(dmrChannel(), 3, d, 3));
+}
+
+TEST_CASE("a transmission goes on through a squelch type or power change")
+{
+    CHECK(keepsTransmission(fmChannel(), fmChannel(), false));
+    CHECK(keepsTransmission(dmrChannel(), dmrChannel(), false));
+
+    Channel c = fmChannel();
+    c.squelchMode = SquelchMode::Tone;
+    c.power = PowerLevel::Low;
+    CHECK(keepsTransmission(fmChannel(), c, false));
+
+    Channel d = dmrChannel();
+    d.power = PowerLevel::Turbo;
+    d.squelchMode = SquelchMode::ToneOrSignalling;
+    CHECK(keepsTransmission(dmrChannel(), d, false));
+}
+
+TEST_CASE("a chosen channel, or another frequency, mode or transmit set-up, ends a transmission")
+{
+    // Chosen by the user, even where it is set up alike.
+    CHECK_FALSE(keepsTransmission(fmChannel(), fmChannel(), true));
+    CHECK_FALSE(keepsTransmission(dmrChannel(), dmrChannel(), true));
+
+    CHECK_FALSE(keepsTransmission(fmChannel(), dmrChannel(), false));
+    Channel c = fmChannel();
+    c.receiveHz += 12'500;
+    CHECK_FALSE(keepsTransmission(fmChannel(), c, false));
+    c = fmChannel();
+    c.transmitHz += 600'000;
+    CHECK_FALSE(keepsTransmission(fmChannel(), c, false));
+    c = fmChannel();
+    c.mode = ChannelMode::AnalogDigital;
+    CHECK_FALSE(keepsTransmission(fmChannel(), c, false));
+    c = fmChannel();
+    c.wide = false;
+    CHECK_FALSE(keepsTransmission(fmChannel(), c, false));
+    c = fmChannel();
+    c.receiveOnly = true;
+    CHECK_FALSE(keepsTransmission(fmChannel(), c, false));
+    c = fmChannel();
+    c.receiveTone = Tone{Tone::Kind::Ctcss, 1000, false};
+    CHECK_FALSE(keepsTransmission(fmChannel(), c, false));
+    c = fmChannel();
+    c.transmitTone = Tone{Tone::Kind::Dcs, 023, false};
+    CHECK_FALSE(keepsTransmission(fmChannel(), c, false));
+    c = fmChannel();
+    c.transmitPermit = dmm::services::TransmitPermit::ChannelFree;
+    CHECK_FALSE(keepsTransmission(fmChannel(), c, false));
+    c = fmChannel();
+    c.name[0] = 'B';
+    CHECK_FALSE(keepsTransmission(fmChannel(), c, false));
+
+    Channel d = dmrChannel();
+    d.dmr.slot = 1;
+    CHECK_FALSE(keepsTransmission(dmrChannel(), d, false));
+    d = dmrChannel();
+    d.dmr.contact.id = 92;
+    CHECK_FALSE(keepsTransmission(dmrChannel(), d, false));
+    d = dmrChannel();
+    d.roaming = true;
+    CHECK_FALSE(keepsTransmission(dmrChannel(), d, false));
 }

@@ -1135,6 +1135,25 @@ void keepReceiving(const services::Channel &c, std::uint8_t squelch)
     logReceiveKept();
 }
 
+[[gnu::noinline]] void logTransmitKept()
+{
+    log::info("radio") << "channel settings set, transmission goes on";
+}
+
+// Takes channel @p c in use where it differs from the one transmitting only
+// in its squelch or power: the squelch applies from the next receive, the
+// power from the next transmission.
+void keepTransmitting(const services::Channel &c, std::uint8_t squelch)
+{
+    const bool toneSquelch = services::opensOnTone(c.squelchMode) && c.analog();
+    fmChannel.receiveTone = toneSquelch ? c.receiveTone : services::Tone{};
+    powerLevel = c.power;
+    squelchLevel = squelch;
+    usedChannel = c;
+    usedSquelch = squelch;
+    logTransmitKept();
+}
+
 // The current channel as a call goes out on it.
 services::FmChannel callChannel()
 {
@@ -1517,10 +1536,14 @@ void endSave()
 void applyChannel(const UseChannel &u)
 {
     endSave();
+    const services::Channel &c = u.channel;
     if (transmitting) {
+        if (channelUsed && !roam::newZoneWaiting() && keepsTransmission(usedChannel, c, u.chosen)) {
+            keepTransmitting(c, u.squelch);
+            return;
+        }
         stopTransmit("channel change");
     }
-    const services::Channel &c = u.channel;
     // A transmission has ended above, and battery save has woken the
     // receiver.
     if (channelUsed && fm->receiving() && !roam::newZoneWaiting() &&
