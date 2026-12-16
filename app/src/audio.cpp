@@ -4,6 +4,7 @@
 #include "audio.h"
 
 #include "radio.h"
+#include "system.h"
 
 #include "dmm/lib/variant.h"
 #include "dmm/os/os.h"
@@ -50,7 +51,11 @@ void audioMain(void *)
 {
     static services::Speaker speaker{*hardware};
     int volume = -1;
+    bool receiveWanted = false;
     while (!os::stopRequested()) {
+        // Switched off, receive audio never holds the amplifier on, even
+        // when the speaker-off was lost to a full queue.
+        speaker.setReceiveAudio(receiveWanted && !system::switchedOff());
         const std::uint32_t wait = speaker.update(os::nowMs());
         Message message;
         const bool received = inbox.receive(message, wait == 0 ? IdleWaitMs : wait);
@@ -78,7 +83,7 @@ void audioMain(void *)
                            }
                        },
                        [&](const ReceiveAudio &r) {
-                           speaker.setReceiveAudio(r.on);
+                           receiveWanted = r.on;
                            log::info("audio") << "receive audio " << (r.on ? "on" : "off");
                        },
                        [](const TransmitChanged &) {},

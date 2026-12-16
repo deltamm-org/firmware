@@ -531,8 +531,10 @@ bool Sct3258Baseband::endDigitalCall(const dmr::ChannelSettings &settings, const
     m_digitalSet = false;
     std::array<std::uint8_t, dmr::FullLc::Bytes> b{};
     lc.encode(b);
-    const bool sent =
-        m_info.running && m_chip.sendFrame(settings.colourCode, static_cast<std::uint8_t>(dmr::DataType::TerminatorWithLc), b);
+    if (!m_info.running) {
+        return false;
+    }
+    const bool sent = m_chip.sendFrame(settings.colourCode, static_cast<std::uint8_t>(dmr::DataType::TerminatorWithLc), b);
     write(receiveWrites());
     return sent;
 }
@@ -684,6 +686,23 @@ bool Sct3258Baseband::setWorkMode(BasebandWorkMode mode)
                                                                                                                             : Sct3258::WorkIdle;
     const std::uint8_t work[] = {Sct3258::WorkMode, code, 0, 0};
     return m_info.running && m_chip.control(work) == 0;
+}
+
+bool Sct3258Baseband::switchOff()
+{
+    m_digitalSet = false;
+    if (!m_info.running) {
+        return false;
+    }
+    // The reception ends with the carrier dropped and the chip idle, as
+    // before a retune; then the low-power mode, sent without waiting for
+    // an answer, which may not come once the chip idles.
+    const std::uint8_t idle[] = {Sct3258::WorkMode, Sct3258::WorkIdle, 0, 0};
+    const bool idled = leaveReceive() && m_chip.control(idle) == 0;
+    const std::uint8_t lowPower[] = {Sct3258::ChipLowPower, Sct3258::LowPowerIdle | Sct3258::LowPowerCodecOff};
+    m_chip.send(Sct3258::TypeControl, lowPower);
+    fail("switched off");
+    return idled;
 }
 
 bool Sct3258Baseband::setCarrier(bool present)

@@ -81,6 +81,7 @@ public:
     /// The power-amplifier control value of the running transmission, or 0.
     std::uint16_t transmitPower() const { return m_power; }
     void idle();
+    void switchOff();
     void sleepReceiver();
     void wakeReceiver();
     bool receiverAsleep() const { return m_asleep; }

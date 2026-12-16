@@ -71,6 +71,8 @@ constexpr int DefaultBacklight = 4;
 // How long the start screen shows the name and version.
 constexpr os::Ticks StartScreenMs = 1200;
 constexpr os::Ticks RedrawStepMs = 100;
+// Switched off, the ui looks at its inbox this often.
+constexpr os::Ticks OffWaitMs = 1000;
 
 // The log view: a header in the small font, then rows of wrapped log text.
 const Font &HeaderFont = fonts::Spleen5x8;
@@ -1687,6 +1689,28 @@ void uiMain(void *)
         }
     };
 
+    auto showSwitchingOff = [&] {
+        pacer.takeDrawing();
+        view = View::Message;
+        d.fillRect(0, 0, d.width(), d.height(), colors::Black);
+        drawText(d, fonts::Spleen8x16, (d.width() - 14 * 8) / 2, (d.height() - 16) / 2, "Switching off", colors::White,
+            colors::Black);
+    };
+    // Switched off: only the "switching off" screen, then the backlight
+    // and the panel going off.
+    auto whileOff = [&](const Message &m) {
+        if (std::holds_alternative<SwitchingOff>(m)) {
+            showSwitchingOff();
+        } else if (const auto *b = std::get_if<Backlight>(&m); b != nullptr && b->level == 0) {
+            backlightLit = false;
+            d.setBacklight(0);
+            services::power::release(services::power::AwakeReason::Display);
+            log::info("ui") << "backlight 0";
+        } else if (const auto *p = std::get_if<PanelPower>(&m); p != nullptr && !p->on) {
+            d.setPanelOn(false);
+        }
+    };
+
     while (!os::stopRequested()) {
         if (settingsStore != nullptr) {
             const services::SaveResult saved = settingsStore->flush(os::nowMs());
@@ -1699,6 +1723,14 @@ void uiMain(void *)
             }
         }
         Message m;
+        // Switched off, the ui only shows that, then turns the display off;
+        // keys, the knobs and everything else are dropped.
+        if (system::switchedOff()) {
+            if (inbox.receive(m, OffWaitMs)) {
+                whileOff(m);
+            }
+            continue;
+        }
         // While something is out of date, only as long as the pacer allows:
         // a message that comes meanwhile is handled first.
         const bool got = inbox.receive(m, pacer.waitMs(os::nowMs(), RedrawStepMs));
@@ -2030,13 +2062,7 @@ void uiMain(void *)
                                    }
                                }
                            },
-                           [&](const SwitchingOff &) {
-                               pacer.takeDrawing();
-                               view = View::Message;
-                               d.fillRect(0, 0, d.width(), d.height(), colors::Black);
-                               drawText(d, fonts::Spleen8x16, (d.width() - 14 * 8) / 2, (d.height() - 16) / 2, "Switching off",
-                                   colors::White, colors::Black);
-                           },
+                           [&](const SwitchingOff &) { showSwitchingOff(); },
                        },
                 m);
         }

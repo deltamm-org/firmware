@@ -175,6 +175,27 @@ TEST_CASE("a retune, a restart, a search, a console test or voice shaping ends a
     CHECK(endsTransmission(VoiceEnhancement{true}));
 }
 
+TEST_CASE("switched off, the radio takes only a GPS supply switch-off")
+{
+    using namespace dmm::app::radio;
+    using logic::takenWhileOff;
+    CHECK(takenWhileOff(GpsPower{false}));
+    CHECK_FALSE(takenWhileOff(GpsPower{true}));
+    // Nothing that keys the transmitter, tunes or powers a chip up again.
+    CHECK_FALSE(takenWhileOff(PttFor{500}));
+    CHECK_FALSE(takenWhileOff(ChipCommand{ChipCommand::Chip::Fm, {}}));
+    CHECK_FALSE(takenWhileOff(ChipCommand{ChipCommand::Chip::Baseband, {}}));
+    CHECK_FALSE(takenWhileOff(ChipTone{1000, 100}));
+    CHECK_FALSE(takenWhileOff(Restart{}));
+    CHECK_FALSE(takenWhileOff(FmReceive{145'500'000, false}));
+    CHECK_FALSE(takenWhileOff(DmrReceive{433'450'000, 1, 1}));
+    CHECK_FALSE(takenWhileOff(FmSquelch{0}));
+    CHECK_FALSE(takenWhileOff(RoamNow{}));
+    CHECK_FALSE(takenWhileOff(Microphone{true}));
+    CHECK_FALSE(takenWhileOff(SpeakerVolume{7}));
+    CHECK_FALSE(takenWhileOff(Nudge{}));
+}
+
 TEST_CASE("the transmit permit: a free channel always takes PTT, a busy one as the permit says")
 {
     using dmm::app::radio::logic::ChannelUse;

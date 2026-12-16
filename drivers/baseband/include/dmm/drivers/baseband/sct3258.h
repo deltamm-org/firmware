@@ -61,6 +61,9 @@ public:
 
     // Field identifiers.
     static constexpr std::uint8_t VocoderSelect = 0x10;
+    /// CHIP_LOWPWR: one byte, the power mode in the low bits; bit 4 powers
+    /// the external codec down.
+    static constexpr std::uint8_t ChipLowPower = 0x15;
     static constexpr std::uint8_t WorkMode = 0x18;
     static constexpr std::uint8_t CarrierReady = 0x19;
     static constexpr std::uint8_t ProcessMode = 0x1A;
@@ -107,6 +110,11 @@ public:
     static constexpr std::uint8_t WorkIdle = 0;
     static constexpr std::uint8_t WorkReceive = 1;
     static constexpr std::uint8_t WorkTransmit = 2;
+
+    // CHIP_LOWPWR values: the idle mode halts the chip's processor clock
+    // and keeps its state.
+    static constexpr std::uint8_t LowPowerIdle = 0x04;
+    static constexpr std::uint8_t LowPowerCodecOff = 0x10;
 
     // CodecSelect codes.
     static constexpr std::uint8_t CodecTlv320aic3204 = 1;

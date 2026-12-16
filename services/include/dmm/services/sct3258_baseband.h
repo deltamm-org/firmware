@@ -132,6 +132,9 @@ public:
         PowerLevel level);
     bool endDigitalCall(const dmr::ChannelSettings &settings, const dmr::FullLc &lc);
     bool wakeRepeater(const dmr::ChannelSettings &settings, std::uint32_t source);
+    /// Idles the chip, then puts it into its idle power mode with the
+    /// codec powered down.
+    bool switchOff();
     /// "codec <page> <reg> <value>", "packet <type> <bytes>" (hex).
     bool debugCommand(std::string_view command);
     const char *debugHelp() const;
