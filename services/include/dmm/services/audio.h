@@ -45,9 +45,10 @@ protected:
 };
 
 /// Who gets the speaker. A beep plays over receive audio, which goes on
-/// under it; the amplifier is off when nobody needs it.
-/// Driven by one task: play() and setReceiveAudio() change the wish,
-/// update() moves time on.
+/// under it; the amplifier is off when nobody needs it. No beep plays while
+/// the radio transmits.
+/// Driven by one task: play(), setReceiveAudio() and setTransmitting()
+/// change the wish, update() moves time on.
 class Speaker
 {
 public:
@@ -56,13 +57,17 @@ public:
     explicit Speaker(AudioHardware &hardware);
 
     /// Plays @p steps at beep level @p level (0 = silent, 1..15), replacing
-    /// a beep already playing.
+    /// a beep already playing. Does nothing while transmitting.
     void play(std::span<const ToneStep> steps, int level, std::uint32_t nowMs);
 
     /// Receive audio wants the speaker (true) or is done with it.
     void setReceiveAudio(bool on);
 
+    /// The radio transmits (true) or no longer does. A beep playing stops.
+    void setTransmitting(bool on);
+
     bool beeping() const { return m_beeping; }
+    bool transmitting() const { return m_transmitting; }
 
     /// Moves time on. Returns how many ms may pass before the next call, or
     /// 0 when nothing is timed.
@@ -81,6 +86,7 @@ private:
     bool m_beeping = false;
     bool m_settling = false;
     bool m_receive = false;
+    bool m_transmitting = false;
     bool m_amplifier = false;
     bool m_route = false;
     bool m_toneOutput = false;

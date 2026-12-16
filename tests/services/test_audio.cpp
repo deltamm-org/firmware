@@ -183,3 +183,69 @@ TEST_CASE("a late update skips over steps that have ended")
     CHECK_FALSE(spk.beeping());
     CHECK_FALSE(hw.amplifier);
 }
+
+TEST_CASE("transmitting stops a beep playing and keeps the tone pin and amplifier off")
+{
+    FakeAudio hw;
+    Speaker spk(hw);
+    spk.play(KeyBeep, 5, 0);
+    spk.update(50);
+    CHECK(hw.tone == 800);
+    spk.setTransmitting(true);
+    CHECK_FALSE(spk.beeping());
+    CHECK(hw.tone == 0);
+    CHECK_FALSE(hw.toneOutput);
+    CHECK_FALSE(hw.amplifier);
+    CHECK(spk.update(60) == 0);
+}
+
+TEST_CASE("no beep plays while transmitting, and beeps play again after")
+{
+    FakeAudio hw;
+    Speaker spk(hw);
+    spk.setTransmitting(true);
+    hw.events.clear();
+    spk.play(KeyBeep, 5, 0);
+    CHECK_FALSE(spk.beeping());
+    CHECK(spk.update(50) == 0);
+    CHECK(hw.events.empty());
+
+    spk.setTransmitting(false);
+    spk.play(KeyBeep, 5, 100);
+    CHECK(spk.beeping());
+    spk.update(150);
+    CHECK(hw.tone == 800);
+}
+
+TEST_CASE("transmitting leaves receive audio alone")
+{
+    FakeAudio hw;
+    Speaker spk(hw);
+    spk.setReceiveAudio(true);
+    spk.play(KeyBeep, 5, 0);
+    spk.setTransmitting(true);
+    CHECK(hw.route);
+    CHECK(hw.amplifier);
+    CHECK_FALSE(hw.toneOutput);
+    spk.setReceiveAudio(false);
+    CHECK_FALSE(hw.amplifier);
+}
+
+TEST_CASE("a beep still waiting for the amplifier is dropped when transmitting starts")
+{
+    FakeAudio hw;
+    Speaker spk(hw);
+    spk.play(KeyBeep, 5, 0);
+    CHECK(hw.amplifier);
+    CHECK(hw.tone == 0);
+    spk.setTransmitting(true);
+    CHECK_FALSE(spk.beeping());
+    CHECK_FALSE(hw.toneOutput);
+    CHECK_FALSE(hw.amplifier);
+    CHECK(spk.update(50) == 0);
+    CHECK(hw.tone == 0);
+    spk.setTransmitting(false);
+    CHECK(spk.update(200) == 0);
+    CHECK(hw.tone == 0);
+    CHECK_FALSE(hw.amplifier);
+}

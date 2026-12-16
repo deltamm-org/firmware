@@ -61,6 +61,9 @@ void Speaker::apply()
 
 void Speaker::play(std::span<const ToneStep> steps, int level, std::uint32_t nowMs)
 {
+    if (m_transmitting) {
+        return;
+    }
     if (m_beeping) {
         m_hardware.stopTone();
     }
@@ -98,6 +101,15 @@ void Speaker::setReceiveAudio(bool on)
 {
     m_receive = on;
     apply();
+}
+
+void Speaker::setTransmitting(bool on)
+{
+    m_transmitting = on;
+    if (on) {
+        m_steps.clear();
+        finish();
+    }
 }
 
 void Speaker::finish()
