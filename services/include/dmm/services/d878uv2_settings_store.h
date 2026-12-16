@@ -101,10 +101,12 @@ private:
     std::uint8_t m_read[0x100] = {};
     // The bytes being written; pieces point into them.
     std::uint8_t m_settingsBytes[0x100] = {};
-    std::uint8_t m_extension[1] = {};
+    std::uint8_t m_extensionBytes[0x44] = {};
     std::uint8_t m_selection[2][2] = {};
     std::uint8_t m_preferenceBytes[d878uv2::PreferencesRecordBytes] = {};
     std::uint8_t m_channelBytes[MaxKeptChannels][0x40] = {};
+    // The bytes read with the values decoded from them encoded again.
+    std::uint8_t m_scratch[0x100] = {};
     static constexpr std::size_t MaxPieces = 5 + MaxKeptChannels;
     Piece m_pieces[MaxPieces] = {};
     std::size_t m_pieceCount = 0;

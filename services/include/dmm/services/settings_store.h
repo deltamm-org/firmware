@@ -36,14 +36,16 @@ struct KeptChannel
 /// Never written while the PC programs the radio.
 ///
 /// - keepSettings(s, nowMs): the general settings as they are now; every
-///   field the radio changes must hold its current value.
+///   field the radio changes must hold its current value. A field holding
+///   the value the codeplug gives stays as the codeplug has it, and so do
+///   the GPS systems while gpsSystemsRead is false.
 /// - keepPreferences(p, nowMs): DeltaMM's own preferences, all of them.
 /// - keepZone(sideB, zone, position, nowMs): a side's zone and its place
 ///   in the zone's channel list.
 /// - keepChannel(index, values, nowMs): the values set in @p values for
 ///   a memory channel; they join those already kept for it. Only these
-///   values are written; the channel's others stay as the codeplug has
-///   them.
+///   values are written, and only those other than the codeplug gives;
+///   the channel's others stay as the codeplug has them.
 /// - keptChannel(index): the values kept for that channel and not yet
 ///   written, if any; a channel read from the codeplug takes those set
 ///   over its own.
