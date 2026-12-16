@@ -459,6 +459,35 @@ TEST_CASE("receive refuses frequencies the calibration does not cover")
     CHECK(std::string(fm.receive(FmChannel{433'500'000, 0, false, {}, {}, false}, 1)) == "no calibrated values for this frequency");
 }
 
+TEST_CASE("a refused receive leaves the receiver idle, front ends off")
+{
+    FakeBus bus;
+    bus.registers[0x00] = 0x1846;
+    Rda1846 chip(bus);
+    FakeRf rf;
+    Rda1846Transceiver fm(chip, rf, BoardPins, noSleep, TestTrims);
+    REQUIRE(fm.start());
+    const D878Uv2Calibration cal = calibration();
+    testCalibration = &cal;
+    REQUIRE(fm.receive(FmChannel{433'500'000, 0, false, {}, {}, false}, 1) == nullptr);
+    REQUIRE(gpioField(bus.registers[0x1F], 0) == 3); // UHF front end on
+
+    // Nothing of the channel before goes on being received.
+    CHECK(fm.receive(FmChannel{250'000'000, 0, false, {}, {}, false}, 1) != nullptr);
+    CHECK_FALSE(fm.receiving());
+    CHECK_FALSE(fm.receiverAsleep());
+    CHECK(gpioField(bus.registers[0x1F], 0) == 2); // UHF front end off
+    CHECK(gpioField(bus.registers[0x1F], 4) == 2); // VHF front end off
+    CHECK(rf.power == 0);
+    CHECK_FALSE(rf.amplifier);
+
+    // The lock check does not tune back to it either.
+    bus.events.clear();
+    fm.keepLocked();
+    CHECK(bus.events.empty());
+    CHECK_FALSE(fm.receiving());
+}
+
 TEST_CASE("status reads the carrier flag and RSSI")
 {
     FakeBus bus;

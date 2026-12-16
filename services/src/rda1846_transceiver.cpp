@@ -128,25 +128,28 @@ bool Rda1846Transceiver::start()
 const char *Rda1846Transceiver::receive(const FmChannel &channel, int squelchLevel)
 {
     const std::uint32_t hz = channel.receiveHz;
-    const auto trims = m_trims.receive != nullptr ? m_trims.receive(hz, squelchLevel) : std::nullopt;
-    if (!trims) {
-        return "no calibrated values for this frequency";
-    }
+    const auto found = m_trims.receive != nullptr ? m_trims.receive(hz, squelchLevel) : std::nullopt;
     idle();
-    // Front ends off while tuning, as on every band change.
+    // Front ends off while tuning, as on every band change. A refused
+    // frequency leaves them off and the chip idle: nothing of the channel
+    // before is received any more.
     setPin(m_pins.receiveHighBand, false);
     setPin(m_pins.receiveLowBand, false);
     setPin(m_pins.transmitMidBand, false);
-    m_rf.setReferenceTrim(trims->referenceTrim);
-    m_rf.setReceiveTune(trims->frontEndTune);
-    m_tune = trims->frontEndTune;
+    if (!found) {
+        return "no calibrated values for this frequency";
+    }
+    const ReceiveTrims trims = *found;
+    m_rf.setReferenceTrim(trims.referenceTrim);
+    m_rf.setReceiveTune(trims.frontEndTune);
+    m_tune = trims.frontEndTune;
     m_chip.setFrequency(hz);
     m_chip.setBandwidth(bandwidth(channel));
     m_wide = channel.wide;
-    m_chip.setSquelch(trims->squelchOpenDbm, trims->squelchOpenDbm - SquelchHysteresisDb);
+    m_chip.setSquelch(trims.squelchOpenDbm, trims.squelchOpenDbm - SquelchHysteresisDb);
     const int noiseOpen = squelchOpenNoiseDb(channel.wide, squelchLevel);
     m_chip.setNoiseSquelch(noiseOpen, noiseOpen - SquelchHysteresisDb);
-    logSquelch(trims->squelchOpenDbm, noiseOpen);
+    logSquelch(trims.squelchOpenDbm, noiseOpen);
     m_chip.setReceiveTone(chipTone(channel.digital ? Tone{} : channel.receiveTone));
     m_chip.setMode(Chip::Mode::Receive);
     m_receiveHz = hz;

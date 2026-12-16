@@ -447,11 +447,13 @@ constexpr const char *States[] = {"strong", "good", "weak", "not heard"};
                       << ") to repeater " << to + 1;
 }
 
-[[gnu::noinline]] void logCheck(std::uint32_t hz, int found, int dbm, bool cut)
+[[gnu::noinline]] void logCheck(std::uint32_t hz, int found, int dbm, bool cut, bool refused)
 {
     lib::StaticString<40> what;
     if (cut) {
         what << "cut short";
+    } else if (refused) {
+        what << "not received";
     } else if (found < 0) {
         what << "nothing, " << dbm << " dBm";
     } else {
@@ -484,7 +486,7 @@ constexpr const char *States[] = {"strong", "good", "weak", "not heard"};
     if (found >= 0) {
         noteHeard(found, h.level);
     }
-    logCheck(hz, found, h.rssiDbm, h.cut);
+    logCheck(hz, found, h.rssiDbm, h.cut, h.refused);
     return h.cut;
 }
 
