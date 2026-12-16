@@ -3,6 +3,7 @@
 
 #include "menu.h"
 
+#include "dmm/services/display.h"
 #include "dmm/services/gps.h"
 
 #include <iterator>
@@ -554,9 +555,15 @@ void Choices::add(std::int32_t value, std::string_view text, std::string_view no
         return;
     }
     m_value[m_count] = value;
-    copyText(m_text[m_count], text);
+    services::packText(m_text[m_count], text);
     copyText(m_note[m_count], note);
     ++m_count;
+}
+
+Choices::Text Choices::text(std::size_t i) const
+{
+    char utf8[Text::capacity() + 1];
+    return Text(services::unpackText(utf8, m_text[i]));
 }
 
 bool Choices::hasNotes() const

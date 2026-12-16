@@ -264,5 +264,7 @@ names used here are trademarks of their owners.
 
 ## Licence
 
-MIT, see `LICENSE.md`. The Spleen font in `third_party/spleen/` is
-BSD-2-Clause. The repository follows the REUSE specification.
+MIT, see `LICENSE.md`. The Spleen font in `third_party/spleen/`, the
+glyph tables made from it in `services/src/fonts/` and the 5x8 font's
+Latin-1 glyphs in `tools/fontgen/` are BSD-2-Clause. The repository
+follows the REUSE specification.

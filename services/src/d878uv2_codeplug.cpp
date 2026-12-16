@@ -6,6 +6,7 @@
 #include "d878uv2_layout.h"
 #include "dmm/os/os.h"
 #include "dmm/services/d878uv2_preferences.h"
+#include "dmm/services/display.h"
 
 #include <algorithm>
 #include <iterator>
@@ -135,6 +136,26 @@ TransmitPermit transmitPermit(unsigned stored, bool digital)
     }
 }
 
+// The longest text field.
+constexpr std::size_t NameLength = std::max({ChannelNameLength, ContactNameLength, ZoneNameLength,
+    UserNameLength, UserCityLength, UserCallsignLength});
+
+// A name stored as Latin-1 (one byte per character, the byte its code
+// point), written to @p out as UTF-8 and zero-terminated. Ends at a zero
+// byte, at 0xFF where @p ffEnds (unused space left erased), or at the first
+// character @p out has no room for. Control bytes, 0x80-0x9F among them,
+// become '?'. Returns the bytes written.
+std::size_t latin1Name(std::span<const std::uint8_t> raw, std::span<char> out, bool ffEnds = false)
+{
+    char text[NameLength];
+    std::size_t n = 0;
+    for (; n < raw.size() && n < sizeof text && raw[n] != 0 && !(ffEnds && raw[n] == 0xFF); ++n) {
+        const std::uint8_t b = raw[n];
+        text[n] = static_cast<char>(b < 0x20 || (b >= 0x7F && b < 0xA0) ? '?' : b);
+    }
+    return unpackText(out, {text, n}).size();
+}
+
 } // namespace
 
 std::optional<Channel> decodeChannel(std::span<const std::uint8_t, 64> r)
@@ -172,11 +193,7 @@ std::optional<Channel> decodeChannel(std::span<const std::uint8_t, 64> r)
     c.dmr.groupList = r[0x1C];
     // Bit 2 of byte 0x34 excludes the channel from roaming.
     c.roaming = c.digital() && (r[0x34] & 0x04) == 0;
-    std::size_t n = 0;
-    for (; n < Channel::NameBytes && r[0x23 + n] != 0; ++n) {
-        c.name[n] = static_cast<char>(r[0x23 + n]);
-    }
-    c.name[n] = '\0';
+    latin1Name(r.subspan<ChannelName, ChannelNameLength>(), c.name);
     return c;
 }
 
@@ -411,18 +428,13 @@ bool D878Uv2Codeplug::contactName(std::uint32_t id, bool group, std::span<char, 
         if (index >= MaxContacts) {
             return false;
         }
-        char text[ContactNameBytes];
+        std::uint8_t raw[ContactNameLength];
         const std::uint32_t address =
             ContactBanks + (index / ContactsPerBank) * ContactBankStride + (index % ContactsPerBank) * ContactBytes;
-        if (!readable(read(address + 1, std::span(reinterpret_cast<std::uint8_t *>(text), sizeof text)))) {
+        if (!readable(read(address + ContactName, raw))) {
             return false;
         }
-        std::size_t n = 0;
-        for (; n < ContactNameBytes && text[n] != '\0'; ++n) {
-            name[n] = text[n];
-        }
-        name[n] = '\0';
-        return n != 0;
+        return latin1Name(raw, name) != 0;
     }
     return false;
 }
@@ -457,7 +469,7 @@ bool D878Uv2Codeplug::dmrUser(std::uint32_t id, DmrUser &user)
         return false;
     }
     // The record, which may run over into the next bank.
-    std::uint8_t r[UserHeaderBytes + ContactNameBytes + 1 + UserCityBytes + 1 + CallsignBytes + 1];
+    std::uint8_t r[UserHeaderBytes + UserNameLength + 1 + UserCityLength + 1 + UserCallsignLength + 1];
     std::uint32_t at = le32(&e[4]);
     for (std::size_t done = 0; done < sizeof r;) {
         const std::uint32_t inBank = UserRecordBank - at % UserRecordBank;
@@ -471,21 +483,16 @@ bool D878Uv2Codeplug::dmrUser(std::uint32_t id, DmrUser &user)
     // Name, city, callsign: each up to its length and zero-terminated.
     std::size_t i = UserHeaderBytes;
     const auto take = [&r, &i](std::span<char> out, std::size_t most) {
-        std::size_t n = 0;
-        for (; i < sizeof r && r[i] != 0; ++i) {
-            if (n < most && n + 1 < out.size()) {
-                out[n++] = static_cast<char>(r[i]);
-            }
+        const std::size_t start = i;
+        while (i < sizeof r && r[i] != 0) {
+            ++i;
         }
-        if (!out.empty()) {
-            out[n] = '\0';
-        }
-        ++i;
+        latin1Name(std::span<const std::uint8_t>(r + start, std::min(i - start, most)), out);
+        i = std::min(i + 1, sizeof r); // past the zero, never past the record
     };
-    char city[UserCityBytes + 1];
-    take(user.name, ContactNameBytes);
-    take(city, UserCityBytes);
-    take(user.callsign, CallsignBytes);
+    take(user.name, UserNameLength);
+    take({}, UserCityLength); // the city is not used
+    take(user.callsign, UserCallsignLength);
     return user.name[0] != '\0' || user.callsign[0] != '\0';
 }
 
@@ -550,16 +557,12 @@ bool D878Uv2Codeplug::zoneInUse(std::uint8_t zone)
 
 bool D878Uv2Codeplug::zoneName(std::uint8_t zone, std::span<char, ZoneNameBytes + 1> name)
 {
-    std::uint8_t raw[ZoneNameBytes];
+    std::uint8_t raw[ZoneNameLength];
     name[0] = '\0';
     if (zone >= MaxZones || !readable(read(ZoneNames + zone * ZoneNameStride, raw))) {
         return false;
     }
-    std::size_t n = 0;
-    for (; n < ZoneNameBytes && raw[n] != 0 && raw[n] != 0xFF; ++n) {
-        name[n] = static_cast<char>(raw[n]);
-    }
-    name[n] = '\0';
+    latin1Name(raw, name, true);
     return true;
 }
 
@@ -652,15 +655,11 @@ bool D878Uv2Codeplug::roamingSiteName(std::uint8_t zone, std::size_t position, s
         if (seen++ != position) {
             continue;
         }
-        std::uint8_t raw[SiteNameBytes];
+        std::uint8_t raw[ZoneNameLength];
         if (!readable(read(RoamingRepeaters + members[i] * RoamingRepeaterBytes + RoamingRepeaterName, raw))) {
             return false;
         }
-        std::size_t n = 0;
-        for (; n < SiteNameBytes && raw[n] != 0 && raw[n] != 0xFF; ++n) {
-            name[n] = static_cast<char>(raw[n]);
-        }
-        name[n] = '\0';
+        latin1Name(raw, name, true);
         return true;
     }
     return false;
@@ -684,16 +683,12 @@ std::size_t D878Uv2Codeplug::roamingZones(std::span<std::uint8_t> out)
 bool D878Uv2Codeplug::roamingZoneName(std::uint8_t zone, std::span<char, ZoneNameBytes + 1> name)
 {
     name[0] = '\0';
-    std::uint8_t raw[ZoneNameBytes];
+    std::uint8_t raw[ZoneNameLength];
     if (zone >= MaxRoamingZones || !bitSet(RoamingZoneBitmap, zone) ||
         !readable(read(RoamingZones + zone * RoamingZoneBytes + RoamingZoneName, raw))) {
         return false;
     }
-    std::size_t n = 0;
-    for (; n < ZoneNameBytes && raw[n] != 0 && raw[n] != 0xFF; ++n) {
-        name[n] = static_cast<char>(raw[n]);
-    }
-    name[n] = '\0';
+    latin1Name(raw, name, true);
     return true;
 }
 

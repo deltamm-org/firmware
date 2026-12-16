@@ -142,6 +142,7 @@ class ListPicker
 {
 public:
     static constexpr std::size_t MaxItems = 250;
+    // 16 characters, kept packed (services::packText()).
     static constexpr std::size_t TextBytes = 17;
 
     void open(std::string_view title);

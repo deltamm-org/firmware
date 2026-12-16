@@ -193,7 +193,8 @@ std::int32_t choiceOf(Item item, const Settings &s);
 /// Sets @p item's setting in @p s to @p value.
 void setChoice(Item item, std::int32_t value, Settings &s);
 
-using ValueText = lib::StaticString<16>;
+// Room for a 16-character name of two-byte UTF-8 characters.
+using ValueText = lib::StaticString<32>;
 /// @p value of @p item as a row shows it.
 ValueText valueText(Item item, std::int32_t value);
 
@@ -202,15 +203,20 @@ class Choices
 {
 public:
     static constexpr std::size_t MaxChoices = services::CodeplugSource::MaxRoamingZones;
+    // 16 characters, kept packed (services::packText()).
     static constexpr std::size_t TextBytes = 17;
     static constexpr std::size_t NoteBytes = 9;
+    /// A choice's text as UTF-8.
+    using Text = lib::StaticString<2 * (TextBytes - 1)>;
 
     void clear() { m_count = 0; }
     /// Cut to fit: keep @p text to 16 characters and @p note to 8.
     void add(std::int32_t value, std::string_view text, std::string_view note = {});
     std::size_t size() const { return m_count; }
     std::int32_t value(std::size_t i) const { return m_value[i]; }
-    std::string_view text(std::size_t i) const { return m_text[i]; }
+    Text text(std::size_t i) const;
+    /// How many characters text(@p i) has.
+    std::size_t textLength(std::size_t i) const { return std::string_view(m_text[i]).size(); }
     std::string_view note(std::size_t i) const { return m_note[i]; }
     bool hasNotes() const;
     /// The place of @p value, or size() when it is not one of them.

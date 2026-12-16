@@ -58,7 +58,9 @@ enum class TransmitPermit : std::uint8_t
 /// One memory channel of the codeplug.
 struct Channel
 {
-    static constexpr std::size_t NameBytes = 16;
+    /// Names from the codeplug are UTF-8: up to 16 characters of one or
+    /// two bytes each.
+    static constexpr std::size_t NameBytes = 32;
 
     std::uint32_t receiveHz = 0;
     std::uint32_t transmitHz = 0;
@@ -75,7 +77,7 @@ struct Channel
     /// Digital: works through whichever repeater of the roaming zone is in
     /// use, which gives the frequencies and colour code.
     bool roaming = false;
-    /// Up to NameBytes bytes, zero-terminated.
+    /// UTF-8, zero-terminated.
     char name[NameBytes + 1] = {};
 
     /// Transmits and receives FM.
@@ -155,16 +157,16 @@ struct RoamingSite
 };
 
 /// What the radio reads from its codeplug, whatever its format. The
-/// limits are the most DeltaMM handles.
+/// limits are the most DeltaMM handles; names are UTF-8.
 class CodeplugSource
 {
 public:
     static constexpr std::uint16_t MaxChannels = 4000;
     static constexpr std::uint8_t MaxZones = 250;
     static constexpr std::uint8_t MaxZoneChannels = 250;
-    static constexpr std::size_t ZoneNameBytes = 16;
+    static constexpr std::size_t ZoneNameBytes = Channel::NameBytes;
     static constexpr std::uint16_t NoChannel = 0xFFFF;
-    static constexpr std::size_t ContactNameBytes = 16;
+    static constexpr std::size_t ContactNameBytes = Channel::NameBytes;
 
     virtual std::optional<CodeplugSettings> settings() = 0;
     /// DeltaMM's own preferences, if a valid record was kept.
@@ -201,7 +203,7 @@ public:
     /// The talkgroup IDs in receive group list @p list; returns how many.
     virtual std::size_t receiveGroups(std::uint8_t list, std::span<std::uint32_t> out) = 0;
     static constexpr std::size_t MaxRoamingSites = 64;
-    static constexpr std::size_t SiteNameBytes = 16;
+    static constexpr std::size_t SiteNameBytes = Channel::NameBytes;
     static constexpr std::size_t MaxRoamingZones = 64;
     /// Every roaming zone in use, in order; returns how many.
     virtual std::size_t roamingZones(std::span<std::uint8_t> out) = 0;

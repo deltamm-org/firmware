@@ -283,7 +283,7 @@ void drawNotice(Display &d, std::string_view text)
     const int h = font.height + 10;
     const int y = (d.height() - h) / 2;
     const int w = d.width();
-    const int textW = static_cast<int>(text.size()) * font.width;
+    const int textW = textWidth(font, text);
     const int tx = (w - textW) / 2;
     const int ty = y + 5;
     drawText(d, font, tx, ty, text, palette::Text, palette::Ground);
@@ -577,7 +577,7 @@ void fillRoamStatus(ListPicker &list)
         // The repeater's name, cut to leave its value room; "438.2125", its
         // output frequency, when it has none.
         constexpr int NameChars = 15;
-        lib::StaticString<24> text;
+        lib::StaticString<CodeplugSource::SiteNameBytes> text;
         std::array<char, CodeplugSource::SiteNameBytes + 1> name{};
         if (codeplug != nullptr && codeplug->roamingSiteName(roamingZone, e.position, name) && name[0] != '\0') {
             text << cut(name.data(), NameChars);

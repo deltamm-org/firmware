@@ -430,7 +430,7 @@ void StandbyScreen::draw(Display &d, const ChannelSelector &sel, const StandbySt
     const auto &c = sel.current();
 
     // The top line, left of the clock.
-    lib::StaticString<24> top;
+    lib::StaticString<32> top;
     if (!s.entry.empty()) {
         top << "ENTER MHz";
     } else if (sel.vfoMode()) {
@@ -703,7 +703,7 @@ void ListPicker::add(std::uint8_t id, std::string_view text, std::string_view va
         return;
     }
     m_ids[m_count] = id;
-    copyText(m_text[m_count], text);
+    packText(m_text[m_count], text);
     copyText(m_value[m_count], value);
     ++m_count;
 }
@@ -738,10 +738,12 @@ void ListPicker::move(int steps)
 void ListPicker::draw(Display &d, std::string_view hint)
 {
     ListRow rows[ListRows];
+    // The shown rows' text as UTF-8.
+    static char text[ListRows][2 * (TextBytes - 1) + 1];
     const std::size_t first = firstShown(m_cursor, m_count, ListRows);
     std::size_t n = 0;
     for (; n < std::size(rows) && first + n < m_count; ++n) {
-        rows[n] = {m_text[first + n], m_value[first + n], false, first + n + 1 == m_marked};
+        rows[n] = {unpackText(text[n], m_text[first + n]), m_value[first + n], false, first + n + 1 == m_marked};
     }
     drawListScreen(d, m_title, std::span(rows, n), first, m_count, m_cursor, hint);
 }

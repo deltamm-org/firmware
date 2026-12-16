@@ -185,7 +185,7 @@ TEST_CASE("GPS is one group, and GPS and Roaming start with their switch")
     }
     Choices c;
     listChoices(Item::GpsSystems, c);
-    CHECK(c.text(c.find(dmm::services::gps_systems::All)) == "All types");
+    CHECK(c.text(c.find(dmm::services::gps_systems::All)).view() == "All types");
 }
 
 TEST_CASE("Settings holds the keys and the battery in groups of their own")
@@ -442,8 +442,8 @@ TEST_CASE("the squelch type opens on the carrier or on the channel's CTCSS/DCS")
     Choices choices;
     REQUIRE(listChoices(Item::SquelchMode, choices));
     REQUIRE(choices.size() == 2);
-    CHECK(choices.text(0) == "Carrier");
-    CHECK(choices.text(1) == "CTCSS/DCS");
+    CHECK(choices.text(0).view() == "Carrier");
+    CHECK(choices.text(1).view() == "CTCSS/DCS");
     CHECK(styleOf(choices) == Style::Buttons);
     setChoice(Item::SquelchMode, choices.value(1), s);
     CHECK(s.squelchMode == dmm::services::SquelchMode::Tone);
@@ -475,7 +475,7 @@ TEST_CASE("a squelch type set from the PC is a choice while in use, and Menu on 
         REQUIRE(nav.current().item == Item::SquelchMode);
         CHECK(chooseHere(nav, s) == Step::Choose);
         REQUIRE(nav.choices().size() == 3);
-        CHECK(nav.choices().text(2) == valueText(Item::SquelchMode, choiceOf(Item::SquelchMode, s)).view());
+        CHECK(nav.choices().text(2).view() == valueText(Item::SquelchMode, choiceOf(Item::SquelchMode, s)).view());
         CHECK(nav.style() == Style::Buttons);
         CHECK(nav.inUse() == 2);
         CHECK(nav.cursor() == 2);
@@ -590,4 +590,14 @@ TEST_CASE("the menu's help text can be hidden, kept with the preferences")
     setChoice(Item::MenuHelp, 0, s);
     CHECK(!s.menuHelp);
     CHECK(valueText(Item::MenuHelp, choiceOf(Item::MenuHelp, s)).view() == "Off");
+}
+
+TEST_CASE("a choice keeps all 16 characters of a name with two-byte letters")
+{
+    Choices c;
+    c.add(1, "ÅÄÖåäöÜüÉéØøÆæßñ");
+    c.add(2, "Zone 12345678901234"); // cut to 16 characters
+    CHECK(c.text(0).view() == "ÅÄÖåäöÜüÉéØøÆæßñ");
+    CHECK(c.text(1).view() == "Zone 12345678901");
+    CHECK(c.textLength(0) == 16);
 }

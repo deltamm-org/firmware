@@ -51,4 +51,58 @@ int drawText(Display &display, const Font &font, int x, int y, std::string_view 
     return x;
 }
 
+std::size_t textLength(std::string_view text)
+{
+    std::size_t n = 0;
+    for (std::size_t i = 0; i < text.size(); ++n) {
+        nextCodePoint(text, i);
+    }
+    return n;
+}
+
+std::string_view textPrefix(std::string_view text, std::size_t chars)
+{
+    std::size_t i = 0;
+    for (std::size_t n = 0; n < chars && i < text.size(); ++n) {
+        nextCodePoint(text, i);
+    }
+    return {text.data(), i};
+}
+
+void packText(std::span<char> out, std::string_view text)
+{
+    if (out.empty()) {
+        return;
+    }
+    std::size_t n = 0;
+    for (std::size_t i = 0; i < text.size() && n + 1 < out.size();) {
+        const std::uint32_t cp = nextCodePoint(text, i);
+        out[n++] = static_cast<char>(cp != 0 && cp <= 0xFF ? cp : '?');
+    }
+    out[n] = '\0';
+}
+
+std::string_view unpackText(std::span<char> out, std::string_view packed)
+{
+    if (out.empty()) {
+        return {};
+    }
+    std::size_t n = 0;
+    for (const char c : packed) {
+        const auto b = static_cast<std::uint8_t>(c);
+        const std::size_t size = b < 0x80 ? 1 : 2;
+        if (b == 0 || n + size >= out.size()) {
+            break;
+        }
+        if (size == 1) {
+            out[n++] = c;
+        } else {
+            out[n++] = static_cast<char>(0xC0 | b >> 6);
+            out[n++] = static_cast<char>(0x80 | (b & 0x3F));
+        }
+    }
+    out[n] = '\0';
+    return {out.data(), n};
+}
+
 } // namespace dmm::services
