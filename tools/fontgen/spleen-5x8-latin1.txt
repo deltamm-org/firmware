@@ -1,0 +1,974 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# SPDX-FileCopyrightText: Copyright (c) 2018-2024, Frederic Cambus
+# SPDX-FileCopyrightText: 2026 Tommi Tauriainen
+#
+# The Latin-1 half (U+00A0..U+00FF) of the 5x8 font, which Spleen 5x8
+# leaves blank. bdf_to_cpp.py puts these glyphs over the BDF's.
+#
+# Letters with a mark are Spleen 5x8's own letters with the mark drawn
+# above (rows 0-1) or the cedilla below (row 7). A capital with a mark
+# above is redrawn five rows tall to make room for it. The other glyphs
+# are drawn by hand in the same style.
+#
+# Each glyph is a line "U+XXXX name" and then 8 rows of 5 cells, '#' for
+# ink and '.' for none, the leftmost cell first. Other lines are ignored.
+
+U+00A0 no-break space
+.....
+.....
+.....
+.....
+.....
+.....
+.....
+.....
+
+U+00A1 inverted exclamation mark
+..#..
+.....
+..#..
+..#..
+..#..
+..#..
+..#..
+..#..
+
+U+00A2 cent sign
+.....
+..#..
+.###.
+#.#..
+#.#..
+.###.
+..#..
+.....
+
+U+00A3 pound sign
+.....
+..##.
+.#...
+###..
+.#...
+.#...
+####.
+.....
+
+U+00A4 currency sign
+.....
+#..#.
+.##..
+#..#.
+#..#.
+.##..
+#..#.
+.....
+
+U+00A5 yen sign
+.....
+#...#
+.#.#.
+#####
+..#..
+#####
+..#..
+.....
+
+U+00A6 broken bar
+..#..
+..#..
+..#..
+.....
+..#..
+..#..
+..#..
+..#..
+
+U+00A7 section sign
+.###.
+#....
+.##..
+#..#.
+.##..
+...#.
+###..
+.....
+
+U+00A8 diaeresis
+#..#.
+.....
+.....
+.....
+.....
+.....
+.....
+.....
+
+U+00A9 copyright sign
+.....
+.###.
+#...#
+#.#.#
+#...#
+.###.
+.....
+.....
+
+U+00AA feminine ordinal indicator
+.##..
+..#..
+.##..
+.###.
+.....
+.###.
+.....
+.....
+
+U+00AB left-pointing double angle quotation mark
+.....
+.....
+.#.#.
+#.#..
+.#.#.
+.....
+.....
+.....
+
+U+00AC not sign
+.....
+.....
+.....
+####.
+...#.
+.....
+.....
+.....
+
+U+00AD soft hyphen
+.....
+.....
+.....
+.....
+####.
+.....
+.....
+.....
+
+U+00AE registered sign
+.....
+.###.
+#...#
+##..#
+#...#
+.###.
+.....
+.....
+
+U+00AF macron
+####.
+.....
+.....
+.....
+.....
+.....
+.....
+.....
+
+U+00B0 degree sign
+.#...
+#.#..
+.#...
+.....
+.....
+.....
+.....
+.....
+
+U+00B1 plus-minus sign
+.....
+..#..
+..#..
+#####
+..#..
+..#..
+#####
+.....
+
+U+00B2 superscript two
+.##..
+..#..
+.#...
+.###.
+.....
+.....
+.....
+.....
+
+U+00B3 superscript three
+.##..
+.##..
+..#..
+.##..
+.....
+.....
+.....
+.....
+
+U+00B4 acute accent
+..#..
+.#...
+.....
+.....
+.....
+.....
+.....
+.....
+
+U+00B5 micro sign
+.....
+.....
+#..#.
+#..#.
+#..#.
+#..#.
+####.
+#....
+
+U+00B6 pilcrow sign
+.....
+.####
+##.#.
+##.#.
+.##..
+..#..
+..#..
+.....
+
+U+00B7 middle dot
+.....
+.....
+.....
+.....
+..#..
+.....
+.....
+.....
+
+U+00B8 cedilla
+.....
+.....
+.....
+.....
+.....
+.....
+.....
+..#..
+
+U+00B9 superscript one
+.#...
+##...
+.#...
+.#...
+.....
+.....
+.....
+.....
+
+U+00BA masculine ordinal indicator
+.#...
+#.#..
+.#...
+.....
+###..
+.....
+.....
+.....
+
+U+00BB right-pointing double angle quotation mark
+.....
+.....
+#.#..
+.#.#.
+#.#..
+.....
+.....
+.....
+
+U+00BC vulgar fraction one quarter
+#....
+#..#.
+#.#..
+.#.#.
+#.##.
+...#.
+.....
+.....
+
+U+00BD vulgar fraction one half
+#....
+#..#.
+#.#..
+.###.
+#..#.
+..#..
+..##.
+.....
+
+U+00BE vulgar fraction three quarters
+##...
+.#.#.
+##...
+.#.#.
+#.##.
+...#.
+.....
+.....
+
+U+00BF inverted question mark
+.....
+..#..
+.....
+..#..
+.#...
+#....
+#..#.
+.##..
+
+U+00C0 latin capital letter a with grave
+.#...
+..#..
+.##..
+#..#.
+####.
+#..#.
+#..#.
+.....
+
+U+00C1 latin capital letter a with acute
+..#..
+.#...
+.##..
+#..#.
+####.
+#..#.
+#..#.
+.....
+
+U+00C2 latin capital letter a with circumflex
+..#..
+.#.#.
+.##..
+#..#.
+####.
+#..#.
+#..#.
+.....
+
+U+00C3 latin capital letter a with tilde
+.#.#.
+#.#..
+.##..
+#..#.
+####.
+#..#.
+#..#.
+.....
+
+U+00C4 latin capital letter a with diaeresis
+#..#.
+.....
+.##..
+#..#.
+####.
+#..#.
+#..#.
+.....
+
+U+00C5 latin capital letter a with ring above
+.##..
+#..#.
+.##..
+#..#.
+####.
+#..#.
+#..#.
+.....
+
+U+00C6 latin capital letter ae
+.....
+.####
+#.#..
+#.#..
+####.
+#.#..
+#.###
+.....
+
+U+00C7 latin capital letter c with cedilla
+.....
+.###.
+#....
+#....
+#....
+#....
+.###.
+..#..
+
+U+00C8 latin capital letter e with grave
+.#...
+..#..
+.###.
+#....
+###..
+#....
+.###.
+.....
+
+U+00C9 latin capital letter e with acute
+..#..
+.#...
+.###.
+#....
+###..
+#....
+.###.
+.....
+
+U+00CA latin capital letter e with circumflex
+..#..
+.#.#.
+.###.
+#....
+###..
+#....
+.###.
+.....
+
+U+00CB latin capital letter e with diaeresis
+#..#.
+.....
+.###.
+#....
+###..
+#....
+.###.
+.....
+
+U+00CC latin capital letter i with grave
+.#...
+..#..
+.###.
+..#..
+..#..
+..#..
+.###.
+.....
+
+U+00CD latin capital letter i with acute
+..#..
+.#...
+.###.
+..#..
+..#..
+..#..
+.###.
+.....
+
+U+00CE latin capital letter i with circumflex
+..#..
+.#.#.
+.###.
+..#..
+..#..
+..#..
+.###.
+.....
+
+U+00CF latin capital letter i with diaeresis
+#..#.
+.....
+.###.
+..#..
+..#..
+..#..
+.###.
+.....
+
+U+00D0 latin capital letter eth
+.....
+.###.
+.#..#
+###.#
+.#..#
+.#..#
+.###.
+.....
+
+U+00D1 latin capital letter n with tilde
+.#.#.
+#.#..
+#..#.
+##.#.
+#.##.
+#..#.
+#..#.
+.....
+
+U+00D2 latin capital letter o with grave
+.#...
+..#..
+.##..
+#..#.
+#..#.
+#..#.
+.##..
+.....
+
+U+00D3 latin capital letter o with acute
+..#..
+.#...
+.##..
+#..#.
+#..#.
+#..#.
+.##..
+.....
+
+U+00D4 latin capital letter o with circumflex
+..#..
+.#.#.
+.##..
+#..#.
+#..#.
+#..#.
+.##..
+.....
+
+U+00D5 latin capital letter o with tilde
+.#.#.
+#.#..
+.##..
+#..#.
+#..#.
+#..#.
+.##..
+.....
+
+U+00D6 latin capital letter o with diaeresis
+#..#.
+.....
+.##..
+#..#.
+#..#.
+#..#.
+.##..
+.....
+
+U+00D7 multiplication sign
+.....
+.....
+#..#.
+.##..
+.##..
+#..#.
+.....
+.....
+
+U+00D8 latin capital letter o with stroke
+.....
+.###.
+#.##.
+#.##.
+##.#.
+##.#.
+###..
+.....
+
+U+00D9 latin capital letter u with grave
+.#...
+..#..
+#..#.
+#..#.
+#..#.
+#..#.
+.##..
+.....
+
+U+00DA latin capital letter u with acute
+..#..
+.#...
+#..#.
+#..#.
+#..#.
+#..#.
+.##..
+.....
+
+U+00DB latin capital letter u with circumflex
+..#..
+.#.#.
+#..#.
+#..#.
+#..#.
+#..#.
+.##..
+.....
+
+U+00DC latin capital letter u with diaeresis
+#..#.
+.....
+#..#.
+#..#.
+#..#.
+#..#.
+.##..
+.....
+
+U+00DD latin capital letter y with acute
+..#..
+.#...
+#..#.
+#..#.
+.###.
+...#.
+###..
+.....
+
+U+00DE latin capital letter thorn
+.....
+#....
+###..
+#..#.
+###..
+#....
+#....
+.....
+
+U+00DF latin small letter sharp s
+.....
+.##..
+#..#.
+#.#..
+#..#.
+#..#.
+#.#..
+.....
+
+U+00E0 latin small letter a with grave
+.#...
+..#..
+.##..
+...#.
+.###.
+#..#.
+.###.
+.....
+
+U+00E1 latin small letter a with acute
+..#..
+.#...
+.##..
+...#.
+.###.
+#..#.
+.###.
+.....
+
+U+00E2 latin small letter a with circumflex
+..#..
+.#.#.
+.##..
+...#.
+.###.
+#..#.
+.###.
+.....
+
+U+00E3 latin small letter a with tilde
+.#.#.
+#.#..
+.##..
+...#.
+.###.
+#..#.
+.###.
+.....
+
+U+00E4 latin small letter a with diaeresis
+#..#.
+.....
+.##..
+...#.
+.###.
+#..#.
+.###.
+.....
+
+U+00E5 latin small letter a with ring above
+.##..
+#..#.
+.##..
+...#.
+.###.
+#..#.
+.###.
+.....
+
+U+00E6 latin small letter ae
+.....
+.....
+.#.#.
+..#.#
+.####
+#.#..
+.#.##
+.....
+
+U+00E7 latin small letter c with cedilla
+.....
+.....
+.###.
+#....
+#....
+#....
+.###.
+..#..
+
+U+00E8 latin small letter e with grave
+.#...
+..#..
+.###.
+#..#.
+####.
+#....
+.###.
+.....
+
+U+00E9 latin small letter e with acute
+..#..
+.#...
+.###.
+#..#.
+####.
+#....
+.###.
+.....
+
+U+00EA latin small letter e with circumflex
+..#..
+.#.#.
+.###.
+#..#.
+####.
+#....
+.###.
+.....
+
+U+00EB latin small letter e with diaeresis
+#..#.
+.....
+.###.
+#..#.
+####.
+#....
+.###.
+.....
+
+U+00EC latin small letter i with grave
+.#...
+..#..
+.....
+.##..
+..#..
+..#..
+..##.
+.....
+
+U+00ED latin small letter i with acute
+...#.
+..#..
+.....
+.##..
+..#..
+..#..
+..##.
+.....
+
+U+00EE latin small letter i with circumflex
+..#..
+.#.#.
+.....
+.##..
+..#..
+..#..
+..##.
+.....
+
+U+00EF latin small letter i with diaeresis
+.#.#.
+.....
+.....
+.##..
+..#..
+..#..
+..##.
+.....
+
+U+00F0 latin small letter eth
+..#..
+.###.
+...#.
+.###.
+#..#.
+#..#.
+.##..
+.....
+
+U+00F1 latin small letter n with tilde
+.#.#.
+#.#..
+###..
+#..#.
+#..#.
+#..#.
+#..#.
+.....
+
+U+00F2 latin small letter o with grave
+.#...
+..#..
+.##..
+#..#.
+#..#.
+#..#.
+.##..
+.....
+
+U+00F3 latin small letter o with acute
+..#..
+.#...
+.##..
+#..#.
+#..#.
+#..#.
+.##..
+.....
+
+U+00F4 latin small letter o with circumflex
+..#..
+.#.#.
+.##..
+#..#.
+#..#.
+#..#.
+.##..
+.....
+
+U+00F5 latin small letter o with tilde
+.#.#.
+#.#..
+.##..
+#..#.
+#..#.
+#..#.
+.##..
+.....
+
+U+00F6 latin small letter o with diaeresis
+#..#.
+.....
+.##..
+#..#.
+#..#.
+#..#.
+.##..
+.....
+
+U+00F7 division sign
+.....
+.....
+..#..
+.....
+####.
+.....
+..#..
+.....
+
+U+00F8 latin small letter o with stroke
+.....
+.....
+.###.
+#.##.
+##.#.
+##.#.
+###..
+.....
+
+U+00F9 latin small letter u with grave
+.#...
+..#..
+#..#.
+#..#.
+#..#.
+#..#.
+.###.
+.....
+
+U+00FA latin small letter u with acute
+..#..
+.#...
+#..#.
+#..#.
+#..#.
+#..#.
+.###.
+.....
+
+U+00FB latin small letter u with circumflex
+..#..
+.#.#.
+#..#.
+#..#.
+#..#.
+#..#.
+.###.
+.....
+
+U+00FC latin small letter u with diaeresis
+#..#.
+.....
+#..#.
+#..#.
+#..#.
+#..#.
+.###.
+.....
+
+U+00FD latin small letter y with acute
+..#..
+.#...
+#..#.
+#..#.
+#..#.
+.###.
+...#.
+###..
+
+U+00FE latin small letter thorn
+.....
+#....
+###..
+#..#.
+#..#.
+###..
+#....
+#....
+
+U+00FF latin small letter y with diaeresis
+#..#.
+.....
+#..#.
+#..#.
+#..#.
+.###.
+...#.
+###..

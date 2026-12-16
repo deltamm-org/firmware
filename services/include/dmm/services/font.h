@@ -30,8 +30,8 @@ struct Font
 };
 
 namespace fonts {
-// Spleen by Frederic Cambus (BSD-2-Clause). 5x8 is ASCII only; the others
-// cover Latin-1 (up to U+00FF).
+// Spleen by Frederic Cambus (BSD-2-Clause), each covering Latin-1 (up to
+// U+00FF). The 5x8 font's Latin-1 half is drawn in tools/fontgen.
 extern const Font Spleen5x8;
 extern const Font Spleen6x12;
 extern const Font Spleen8x16;

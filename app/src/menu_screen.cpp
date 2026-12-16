@@ -134,7 +134,7 @@ int longestText(const menu::Choices &choices)
 {
     std::size_t longest = 0;
     for (std::size_t i = 0; i < choices.size(); ++i) {
-        longest = std::max(longest, choices.text(i).size());
+        longest = std::max(longest, choices.textLength(i));
     }
     return static_cast<int>(longest);
 }
@@ -169,10 +169,10 @@ void drawButtons(Display &d, const menu::Choices &choices, std::size_t cursor, s
         const int y = y0 + i * Pitch;
         const bool on = at == cursor;
         const Color fill = on ? p::Text : p::Panel;
-        const std::string_view text = choices.text(at);
+        const menu::Choices::Text text = choices.text(at);
         d.fillRect(0, y, Margin, ButtonH, p::Ground);
         band(d, y, ButtonH,
-            {{(w - textWidth(f, text)) / 2, y + (ButtonH - f.height) / 2, text, &f, on ? p::Ground : p::Text},
+            {{(w - textWidth(f, text.view())) / 2, y + (ButtonH - f.height) / 2, text.view(), &f, on ? p::Ground : p::Text},
                 {w - 32, y + (ButtonH - Body.height) / 2, at == inUse ? "*" : "", &Body, on ? p::Ground : p::Dim}},
             fill, Margin, w - Margin);
         d.fillRect(w - Margin, y, Margin, ButtonH, p::Ground);
@@ -191,7 +191,8 @@ void drawSpinner(Display &d, const menu::Choices &choices, std::size_t cursor, s
     // The value between the arrows, in the largest font every choice fits.
     const int room = w - 2 * 22;
     const Font &f = fontFor(longestText(choices), room, {&Large, &Medium, &Body});
-    const std::string_view value = cut(choices.text(cursor), room / f.width);
+    const menu::Choices::Text chosen = choices.text(cursor);
+    const std::string_view value = cut(chosen.view(), room / f.width);
     const int arrowY = ListTop + 10;
     band(d, ListTop, 40,
         {{6, arrowY, "<", &Large, p::Dim}, {(w - textWidth(f, value)) / 2, arrowY + (Large.height - f.height) / 2, value, &f, p::Text},
@@ -230,9 +231,9 @@ void drawSpinner(Display &d, const menu::Choices &choices, std::size_t cursor, s
     // The choice in use, then ground down to the hint bar.
     const int inUseY = scaleY + ScaleH + 8;
     fillArea(d, 0, scaleY + ScaleH, w, inUseY - scaleY - ScaleH, p::Ground);
-    lib::StaticString<32> text;
+    lib::StaticString<8 + menu::Choices::Text::capacity()> text;
     if (inUse < choices.size()) {
-        text << "In use: " << choices.text(inUse);
+        text << "In use: " << choices.text(inUse).view();
     }
     band(d, inUseY, Body.height,
         {{(w - textWidth(Body, text.view())) / 2, inUseY, text.view(), &Body, inUse == cursor ? p::Rule : p::Dim}});
@@ -243,10 +244,12 @@ void drawSpinner(Display &d, const menu::Choices &choices, std::size_t cursor, s
 void drawChoiceList(Display &d, const menu::Choices &choices, std::size_t cursor)
 {
     ListRow rows[ListRows];
+    static menu::Choices::Text text[ListRows];
     const std::size_t first = firstShown(cursor, choices.size(), ListRows);
     std::size_t n = 0;
     for (; n < std::size(rows) && first + n < choices.size(); ++n) {
-        rows[n] = {choices.text(first + n), choices.note(first + n)};
+        text[n] = choices.text(first + n);
+        rows[n] = {text[n].view(), choices.note(first + n)};
     }
     const int end = drawRows(d, std::span(rows, n), first, choices.size(), cursor, ListRows);
     fillArea(d, 0, end, d.width(), d.height() - StandbyScreen::HintH - end, p::Ground);

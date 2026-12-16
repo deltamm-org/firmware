@@ -13,7 +13,7 @@ using namespace services;
 
 std::string_view cut(std::string_view s, int chars)
 {
-    return {s.data(), chars <= 0 ? 0 : std::min(s.size(), static_cast<std::size_t>(chars))};
+    return textPrefix(s, chars <= 0 ? 0 : static_cast<std::size_t>(chars));
 }
 
 void fillArea(Display &d, int x, int y, int w, int h, Color c)

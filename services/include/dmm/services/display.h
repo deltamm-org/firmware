@@ -5,7 +5,9 @@
 
 #include "dmm/services/font.h"
 
+#include <cstddef>
 #include <cstdint>
+#include <span>
 #include <string_view>
 
 namespace dmm::services {
@@ -63,5 +65,22 @@ protected:
 /// Draws UTF-8 @p text with its top left at (@p x, @p y) and returns the x
 /// after it. Characters the font lacks show as '?'.
 int drawText(Display &display, const Font &font, int x, int y, std::string_view text, Color fg, Color bg);
+
+/// How many characters drawText() draws for UTF-8 @p text, one cell each.
+std::size_t textLength(std::string_view text);
+
+/// The first @p chars characters of UTF-8 @p text, none of them cut apart.
+std::string_view textPrefix(std::string_view text, std::size_t chars);
+
+/// UTF-8 @p text packed one byte per character into @p out, for long
+/// tables of names: a character up to U+00FF is kept as the byte of its
+/// value, any other becomes '?'. Ends at the first character @p out has
+/// no room for and zero-terminates.
+void packText(std::span<char> out, std::string_view text);
+
+/// Packed @p packed (see packText()) as UTF-8 in @p out, zero-terminated
+/// and ended at the first character @p out has no room for; returns it.
+/// Room for twice as many bytes as characters, plus one, takes all.
+std::string_view unpackText(std::span<char> out, std::string_view packed);
 
 } // namespace dmm::services

@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <string>
 #include <vector>
 
 using dmm::drivers::storage::SpiNand;
@@ -421,6 +422,20 @@ TEST_CASE("settings store: a power change leaves the channel's squelch mode and 
             CHECK(r.codeplug.channel(1)->power == PowerLevel::Turbo);
         }
     }
+}
+
+TEST_CASE("settings store: a channel's Latin-1 name is written back as it was")
+{
+    Radio r;
+    r.chip.put(Channels + 0x40 + 0x23, {'S', 0xE4, 0xE4, ' ', 0xC5, 0});
+    const auto before = r.channelBytes(1);
+    REQUIRE(std::string(r.codeplug.channel(1)->name) == "Sää Å");
+    r.store.keepChannel(1, {PowerLevel::Turbo, std::nullopt}, 0);
+    CHECK(r.store.flush(D878Uv2SettingsStore::QuietMs) == SaveResult::Saved);
+    auto expected = before;
+    expected[8] = static_cast<std::uint8_t>(expected[8] | 3 << 2);
+    CHECK(r.channelBytes(1) == expected);
+    CHECK(std::string(r.codeplug.channel(1)->name) == "Sää Å");
 }
 
 TEST_CASE("settings store: a squelch mode change leaves the channel's power as it is")

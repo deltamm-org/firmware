@@ -71,6 +71,33 @@ TEST_CASE("a channel record decodes to frequencies, mode, power and tones")
     CHECK(std::string(c->name) == "RPT 2M");
 }
 
+TEST_CASE("Latin-1 channel names read as UTF-8, all 16 characters of them")
+{
+    auto r = sampleRecord();
+    std::memcpy(&r[0x23], "P\xF6yt\xE4\0", 6);
+    auto c = dmm::services::decodeChannel(r);
+    REQUIRE(c.has_value());
+    CHECK(std::string(c->name) == "Pöytä");
+    // Sixteen characters of two bytes each fill the name; the record's next
+    // byte is not part of it.
+    std::memcpy(&r[0x23], "\xC5\xC4\xD6\xE5\xE4\xF6\xDC\xFC\xC9\xE9\xD8\xF8\xC6\xE6\xDF\xF1", 16);
+    r[0x33] = 'X';
+    c = dmm::services::decodeChannel(r);
+    REQUIRE(c.has_value());
+    CHECK(std::string(c->name) == "ÅÄÖåäöÜüÉéØøÆæßñ");
+    CHECK(std::strlen(c->name) == Channel::NameBytes);
+    // Control bytes, 0x80-0x9F among them, are no letters to show.
+    std::memcpy(&r[0x23], "a\x85"
+                          "b\x1B"
+                          "c\x7F"
+                          "d\x9F"
+                          "e\xA0\0",
+        11);
+    c = dmm::services::decodeChannel(r);
+    REQUIRE(c.has_value());
+    CHECK(std::string(c->name) == "a?b?c?d?e\u00A0");
+}
+
 TEST_CASE("the squelch mode is read as the codeplug holds it")
 {
     using dmm::services::SquelchMode;
@@ -244,7 +271,7 @@ TEST_CASE("the codeplug reads channels and zones from the valid copy of each blo
     markValid(0x01000000);
     chip.put(0x01000000, {0x02, 0x00, 0x00, 0x00, 0xFF, 0xFF});
     markValid(0x02540000);
-    chip.put(0x02540000, {'R', 'e', 'p', 'e', 'a', 't', 'e', 'r', 's'});
+    chip.put(0x02540000, {'Z', 'o', 'n', 'e', ' ', 0xE5, 0xE4, 0xF6}); // Latin-1, then erased bytes
     markValid(0x02500000);
     chip.put(0x02500000 + 0x09, {4});
     chip.put(0x02500100, {0x02, 0x00});
@@ -270,7 +297,7 @@ TEST_CASE("the codeplug reads channels and zones from the valid copy of each blo
     CHECK(used[0] == 0);
     std::array<char, D878Uv2Codeplug::ZoneNameBytes + 1> name{};
     REQUIRE(cp.zoneName(0, name));
-    CHECK(std::string(name.data()) == "Repeaters");
+    CHECK(std::string(name.data()) == "Zone åäö");
     std::array<std::uint16_t, 8> list{};
     REQUIRE(cp.zoneChannels(0, list) == 2);
     CHECK(list[0] == 2);
@@ -383,7 +410,7 @@ TEST_CASE("contact names are found by ID through the sorted ID table")
         std::memcpy(&r[1], name, std::strlen(name));
         chip.put(0x02680000 + index * 0x64, r);
     };
-    named(0, "Suomi");
+    named(0, "Gr\xFCppe \xC5");
     named(1, "Caller One");
     named(2, "Somebody");
 
@@ -393,7 +420,7 @@ TEST_CASE("contact names are found by ID through the sorted ID table")
     D878Uv2Codeplug cp(storage);
     std::array<char, D878Uv2Codeplug::ContactNameBytes + 1> name{};
     REQUIRE(cp.contactName(244, true, name));
-    CHECK(std::string(name.data()) == "Suomi");
+    CHECK(std::string(name.data()) == "Grüppe Å");
     REQUIRE(cp.contactName(244, false, name));
     CHECK(std::string(name.data()) == "Somebody");
     REQUIRE(cp.contactName(1234567, false, name));
@@ -424,8 +451,11 @@ TEST_CASE("users are found in the user directory by radio ID, also across a bank
     };
     // Two users: 1000001 at the start, 7654321 split over the first bank's
     // end (100000 bytes of records per bank).
-    const auto first = record("Caller", "Town", "AB1CD");
-    const auto second = record("Second Caller", "City", "XY9ZZ");
+    // The first with the longest name, city and callsign, all letters of two
+    // UTF-8 bytes in the name and city.
+    const auto first = record("\xC5\xC4\xD6\xE5\xE4\xF6\xDC\xFC\xC9\xE9\xD8\xF8\xC6\xE6\xDF\xF1",
+        "\xE5\xE4\xF6\xE5\xE4\xF6\xE5\xE4\xF6\xE5\xE4\xF6\xE5\xE4\xF6", "AB1CDEFG");
+    const auto second = record("Second Caller \xC6", "C\xEFty", "XY9ZZ");
     const std::uint32_t secondAt = 100'000 - 10;
     std::vector<std::uint8_t> ids;
     for (const auto &[bcd, at] : {std::pair{0x1000001u, 0u}, std::pair{0x7654321u, secondAt}}) {
@@ -450,10 +480,10 @@ TEST_CASE("users are found in the user directory by radio ID, also across a bank
     D878Uv2Codeplug cp(storage);
     D878Uv2Codeplug::DmrUser user;
     REQUIRE(cp.dmrUser(1000001, user));
-    CHECK(std::string(user.name.data()) == "Caller");
-    CHECK(std::string(user.callsign.data()) == "AB1CD");
+    CHECK(std::string(user.name.data()) == "ÅÄÖåäöÜüÉéØøÆæßñ");
+    CHECK(std::string(user.callsign.data()) == "AB1CDEFG");
     REQUIRE(cp.dmrUser(7654321, user));
-    CHECK(std::string(user.name.data()) == "Second Caller");
+    CHECK(std::string(user.name.data()) == "Second Caller Æ");
     CHECK(std::string(user.callsign.data()) == "XY9ZZ");
     CHECK_FALSE(cp.dmrUser(1234567, user));
 }
@@ -514,7 +544,7 @@ TEST_CASE("a roaming zone's repeaters, in the zone's order")
     };
     // 438.2000 MHz out, 430.6000 MHz in, 10 Hz steps.
     repeater(0, {0x43, 0x82, 0x00, 0x00, 0x43, 0x06, 0x00, 0x00}, 16, "SITE A");
-    repeater(1, {0x43, 0x82, 0x12, 0x50, 0x43, 0x06, 0x12, 0x50}, 3, "SITE B");
+    repeater(1, {0x43, 0x82, 0x12, 0x50, 0x43, 0x06, 0x12, 0x50}, 3, "SITE \xD8");
     repeater(2, {0x43, 0x82, 0x25, 0x00, 0x43, 0x06, 0x25, 0x00}, 1, "UNUSED");
     repeater(3, {0x00, 0x00, 0x00, 0x00, 0x43, 0x06, 0x37, 0x50}, 1, "NO RX");
     // Zone 1 in use: repeaters 1, 2 (not in use), 3 (no frequency), 0.
@@ -524,7 +554,7 @@ TEST_CASE("a roaming zone's repeaters, in the zone's order")
     zone[1] = 2;
     zone[2] = 3;
     zone[3] = 0;
-    std::memcpy(&zone[0x40], "NETWORK", 7);
+    std::memcpy(&zone[0x40], "NETWORK \xC4", 9);
     chip.put(0x01043000 + 0x80, zone);
 
     SpiNand nand(chip, noDelay);
@@ -542,7 +572,7 @@ TEST_CASE("a roaming zone's repeaters, in the zone's order")
     CHECK_FALSE(sites[1].colourCode.has_value());
     std::array<char, D878Uv2Codeplug::SiteNameBytes + 1> name{};
     REQUIRE(cp.roamingSiteName(1, 0, name));
-    CHECK(std::string(name.data()) == "SITE B");
+    CHECK(std::string(name.data()) == "SITE Ø");
     REQUIRE(cp.roamingSiteName(1, 1, name));
     CHECK(std::string(name.data()) == "SITE A");
     CHECK_FALSE(cp.roamingSiteName(1, 2, name));
@@ -555,6 +585,6 @@ TEST_CASE("a roaming zone's repeaters, in the zone's order")
     CHECK(zones[0] == 1);
     std::array<char, D878Uv2Codeplug::ZoneNameBytes + 1> zoneName{};
     REQUIRE(cp.roamingZoneName(1, zoneName));
-    CHECK(std::string(zoneName.data()) == "NETWORK");
+    CHECK(std::string(zoneName.data()) == "NETWORK Ä");
     CHECK_FALSE(cp.roamingZoneName(0, zoneName));
 }

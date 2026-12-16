@@ -29,7 +29,7 @@ inline constexpr services::Color Panel = services::rgb(28, 28, 32);
 
 inline int textWidth(const services::Font &f, std::string_view s)
 {
-    return static_cast<int>(s.size()) * f.width;
+    return static_cast<int>(services::textLength(s)) * f.width;
 }
 
 /// At most @p chars characters of @p s.

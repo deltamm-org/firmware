@@ -4,7 +4,8 @@
 #pragma once
 
 // Where the D878UVII keeps each part of its codeplug, shared by the
-// codeplug's reader and the settings store.
+// codeplug's reader and the settings store. Names and other text are ISO
+// 8859-1 (Latin-1), one byte per character.
 
 #include <cstdint>
 
@@ -15,6 +16,9 @@ constexpr std::uint32_t ChannelBanks = 0x00800000;
 constexpr std::uint32_t ChannelBankStride = 0x00040000;
 constexpr unsigned ChannelsPerBank = 128;
 constexpr std::uint32_t ChannelBytes = 0x40;
+// A channel's name: up to 16 bytes, zero-terminated when shorter.
+constexpr std::uint32_t ChannelName = 0x23;
+constexpr std::uint32_t ChannelNameLength = 16;
 // Each channel's extension record, this far after the channel's own.
 constexpr std::uint32_t ChannelExtensionOffset = 0x2000;
 // DeltaMM's preferences record (d878uv2_preferences.h): in the first
@@ -32,6 +36,8 @@ constexpr std::uint32_t ZoneSelections = 0x02500100; // u16 list position per zo
 constexpr std::uint32_t ZoneSelectionSideB = 0x200;
 constexpr std::uint32_t ZoneNames = 0x02540000;
 constexpr std::uint32_t ZoneNameStride = 0x20;
+// Zone and roaming names: up to 16 bytes, ended by a zero or 0xFF byte.
+constexpr std::uint32_t ZoneNameLength = 16;
 constexpr std::uint32_t ZoneBitmap = 0x024C1300;
 constexpr std::uint32_t ChannelBitmap = 0x024C1500;
 constexpr std::uint32_t VfoA = 0x00FC0800;
@@ -40,6 +46,9 @@ constexpr std::uint32_t ContactBanks = 0x02680000;
 constexpr std::uint32_t ContactBankStride = 0x00040000;
 constexpr unsigned ContactsPerBank = 1000;
 constexpr std::uint32_t ContactBytes = 0x64;
+// A contact's name, after its call type: up to 16 bytes.
+constexpr std::uint32_t ContactName = 0x01;
+constexpr std::uint32_t ContactNameLength = 16;
 constexpr std::uint32_t ContactBitmap = 0x02640000;
 constexpr unsigned MaxContacts = 10'000;
 // Every contact's ID, sorted: 8-byte entries, the ID in BCD shifted left
@@ -65,7 +74,9 @@ constexpr std::uint32_t UserRecords = 0x05500000;
 constexpr std::uint32_t UserRecordBank = 100'000;
 constexpr std::uint32_t UserBankStride = 0x00040000;
 constexpr std::uint32_t UserHeaderBytes = 6;
-constexpr std::uint32_t UserCityBytes = 15;
+constexpr std::uint32_t UserNameLength = 16;
+constexpr std::uint32_t UserCityLength = 15;
+constexpr std::uint32_t UserCallsignLength = 8;
 constexpr std::uint32_t RadioIds = 0x02580000;
 constexpr std::uint32_t RadioIdBytes = 0x20;
 constexpr std::uint32_t RadioIdBitmap = 0x024C1320;
