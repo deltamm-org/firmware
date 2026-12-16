@@ -233,14 +233,14 @@ struct Probe
 {
     bool answered = false;
     bool woken = false;
-    bool stopped = false; // PTT went up during the wake-up: nothing learnt
+    bool stopped = false; // PTT up or a channel change during the wake-up: nothing learnt
     int rssiDbm = 0;      // the level read
     int levelDb = 0;      // its level in the heard list since, above the floor
 };
 
 [[gnu::noinline]] void logProbe(int i, const Probe &p)
 {
-    const char *what = p.stopped ? "wake-up stopped, PTT up"
+    const char *what = p.stopped ? "wake-up stopped"
         : !p.answered            ? "no answer"
         : p.woken                ? "answered the wake-up"
                                  : "on the air";

@@ -59,13 +59,14 @@ Heard listenHere(os::Ticks carrierMs, os::Ticks timingMs, os::Ticks burstMs);
 // @p carrierMs, then its timing as channel access allows. True if found.
 bool onAirHere(os::Ticks carrierMs);
 // Wakes the repeater on it as a call would, @p tries times at most; the
-// tries end once the PTT of the call being set up goes up.
+// tries end once the PTT of the call being set up goes up or another
+// channel is asked for.
 enum class Wake : std::uint8_t
 {
     Answered,
     NoAnswer,
     Refused, // the transmitter refused; @p problem says why
-    Stopped, // PTT went up before the repeater answered
+    Stopped, // PTT went up or the channel changed before the repeater answered
 };
 Wake wakeRepeater(int tries, const char *&problem);
 // The level of the repeater on the air here, over a few reads.
