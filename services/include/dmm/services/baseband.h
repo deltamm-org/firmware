@@ -61,6 +61,9 @@ enum class BasebandWorkMode : std::uint8_t
 ///   channel's colour code, at the radio's calibrated levels for the
 ///   channel's frequencies, receiving the channel's slot through a
 ///   repeater, or both slots direct. False if the chip did not take it.
+///   The new reception starts with no carrier heard: the events still
+///   queued from before are dropped, and a carrier on the new frequency
+///   is reported afresh.
 /// - nextEvent(event): the next thing heard on a digital channel; false
 ///   when there is none.
 /// - searchSlot(slot): after the timing of @p slot (1 or 2) was lost, looks
