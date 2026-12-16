@@ -248,6 +248,13 @@ void Rda1846Transceiver::idle()
     m_asleep = false;
 }
 
+void Rda1846Transceiver::switchOff()
+{
+    endTransmit();
+    setPin(m_pins.receiveHighBand, false);
+    setPin(m_pins.receiveLowBand, false);
+}
+
 void Rda1846Transceiver::sleepReceiver()
 {
     if (!receiving()) {

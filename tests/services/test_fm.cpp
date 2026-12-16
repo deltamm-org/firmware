@@ -734,3 +734,47 @@ TEST_CASE("digital transmit at High shapes the slot keying")
     fm.endTransmit();
     CHECK(rf.slotPower == 0);
 }
+
+TEST_CASE("switching off ends a transmission and leaves the receiver and every front end off")
+{
+    using dmm::services::PowerLevel;
+    FakeBus bus;
+    bus.registers[0x00] = 0x1846;
+    Rda1846 chip(bus);
+    FakeRf rf;
+    Rda1846Transceiver fm(chip, rf, BoardPins, noSleep, TestTrims);
+    REQUIRE(fm.start());
+    const D878Uv2Calibration cal = calibration();
+    testCalibration = &cal;
+    fm.setGpsPower(true);
+
+    // From receive: the front end in use goes off with the receiver.
+    REQUIRE(fm.receive(FmChannel{145'500'000, 0, true, {}, {}, false}, 1) == nullptr);
+    REQUIRE(gpioField(bus.registers[0x1F], 4) == 3);
+    fm.switchOff();
+    CHECK_FALSE(fm.receiving());
+    CHECK_FALSE(fm.transmitting());
+    CHECK(bus.registers[0x30] == 0x7006);
+    CHECK(gpioField(bus.registers[0x1F], 0) == 2);
+    CHECK(gpioField(bus.registers[0x1F], 4) == 2);
+
+    // From transmit: amplifier, power and transmit path off, the
+    // microphone muted, no band switch left on.
+    REQUIRE(fm.receive(FmChannel{433'500'000, 0, false, {}, {}, false}, 1) == nullptr);
+    REQUIRE(fm.transmit(FmChannel{433'500'000, 433'500'000, false, {}, {}, false}, PowerLevel::Low) == nullptr);
+    REQUIRE(rf.amplifier);
+    fm.switchOff();
+    CHECK_FALSE(fm.transmitting());
+    CHECK_FALSE(fm.receiving());
+    CHECK_FALSE(rf.amplifier);
+    CHECK_FALSE(rf.path);
+    CHECK(rf.power == 0);
+    CHECK(fm.transmitPower() == 0);
+    const std::uint16_t gpio = bus.registers[0x1F];
+    CHECK(gpioField(gpio, 3) == 3); // microphone muted
+    for (unsigned pin : {0u, 4u, 5u, 7u}) {
+        CHECK(gpioField(gpio, pin) == 2); // front ends and transmit switches low
+    }
+    CHECK(gpioField(gpio, 2) == 3); // the GPS supply is left as it was
+    CHECK(bus.registers[0x30] == 0x4006);
+}

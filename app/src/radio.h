@@ -223,6 +223,14 @@ void setPtt(bool down);
 /// call it.
 void useChannel(const UseChannel &use);
 
+/// Switches the radio off until it restarts: ends any transmission, a
+/// DMR call with its terminator, stops receiving, puts the chips into
+/// their lowest-power state, and from then on ignores PTT, channels and
+/// every message but one switching the GPS receiver's supply off. The
+/// radio task acts on its next turn; a call being set up never reaches
+/// the air. Any task may call it.
+void switchOff();
+
 /// What the radio is doing on the air, for the status LEDs.
 enum class Activity : std::uint8_t
 {

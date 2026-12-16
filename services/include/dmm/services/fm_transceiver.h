@@ -54,6 +54,9 @@ struct FmReceiveStatus
 /// - endTransmit(): power amplifier off first, then the transmit path,
 ///   microphone muted, idle. Safe at any time.
 /// - idle(): stops receiving or transmitting; the chip stays powered.
+/// - switchOff(): for the radio's off state: transmit off as endTransmit()
+///   does, then the receiver and every receive front end off. The GPS
+///   receiver's supply stays as it is. start() or receive() bring it back.
 /// - sleepReceiver(), wakeReceiver(), receiverAsleep(): battery save
 ///   switches the receiver and its front end off while receiving, keeping
 ///   the tuning; asleep until woken, or receive(), transmit() or idle().
@@ -80,6 +83,7 @@ concept FmTransceiver = requires(T &fm, const T &state, const FmChannel &channel
     { fm.transmit(channel, level) } -> std::same_as<const char *>;
     fm.endTransmit();
     fm.idle();
+    fm.switchOff();
     fm.sleepReceiver();
     fm.wakeReceiver();
     { state.receiverAsleep() } -> std::same_as<bool>;

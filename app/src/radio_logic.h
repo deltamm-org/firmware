@@ -137,6 +137,15 @@ private:
     std::atomic<bool> m_waiting{false};
 };
 
+/// Whether the radio, switched off, still takes @p message: only one that
+/// switches the GPS receiver's supply off. Nothing else may power a part
+/// up or reach the air again.
+inline bool takenWhileOff(const Message &message)
+{
+    const auto *gps = std::get_if<GpsPower>(&message);
+    return gps != nullptr && !gps->on;
+}
+
 /// Whether @p message ends a transmission in progress before it is
 /// handled. Every message type is listed, so a new one does not build until
 /// it is placed here.

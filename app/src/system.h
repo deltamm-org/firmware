@@ -30,6 +30,11 @@ os::Ticks idleForMs();
 /// Longer than services::AutoPowerOff::MaxMinutes counts as that.
 void setAutoPowerOffMinutes(int minutes);
 
+/// True once the radio has switched itself off (auto power-off, an empty
+/// battery) and waits for the power knob: keys, the knobs and PTT are
+/// ignored from then on. Any task may ask.
+bool switchedOff();
+
 /// Stops feeding the watchdog, so it restarts the radio (console test).
 void stopFeedingWatchdog();
 

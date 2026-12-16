@@ -3,6 +3,7 @@
 
 #include "system.h"
 
+#include "gps.h"
 #include "radio.h"
 
 #include "ui.h"
@@ -38,6 +39,7 @@ constexpr os::Ticks LowBatteryBlinkMs = 800;
 constexpr os::Ticks LogFlushMs = 200;
 
 std::atomic<bool> feedingStopped{false};
+std::atomic<bool> switchedOffNow{false};
 std::atomic<os::Ticks> lastActivity{0};
 std::atomic<int> autoOffMinutes{0};
 std::atomic<bool> batteryReportWanted{false};
@@ -147,18 +149,40 @@ void sleepFed(os::Ticks ms)
     }
 }
 
+// Calls @p post until it queues its message, for up to a second with the
+// watchdog fed: an inbox may be full for a moment.
+template <class Post>
+void postWithin(Post post)
+{
+    constexpr os::Ticks WaitMs = 1000;
+    for (os::Ticks t = 0; !post() && t < WaitMs && !os::stopRequested(); t += StepMs) {
+        sleepFed(StepMs);
+    }
+}
+
+void postToUi(const ui::Message &message)
+{
+    postWithin([&message] { return ui::post(message); });
+}
+
 // Auto power-off and an empty battery: with the switch still on the power
-// cannot be cut, so the radio goes dark and waits for the switch.
+// cannot be cut, so the radio switches off all it can and waits for the
+// switch. Keys, the knobs and PTT are ignored from the start; the radio
+// task ends any transmission at once and stops receiving.
 void softOff(const char *reason)
 {
-    log::info("system") << "switching off: " << reason << "; turn the power knob off and on to restart";
-    ui::post(ui::SwitchingOff{});
-    sleepFed(2000);
-    ui::post(ui::Backlight{0});
-    ui::post(ui::PanelPower{false});
+    switchedOffNow.store(true);
+    radio::switchOff();
     platform->leds.set(Leds::Led::Green, false);
     platform->leds.set(Leds::Led::Red, false);
     platform->leds.set(Leds::Led::Blue, false);
+    log::info("system") << "switching off: " << reason << "; turn the power knob off and on to restart";
+    postToUi(ui::SwitchingOff{});
+    sleepFed(2000);
+    postToUi(ui::Backlight{0});
+    postToUi(ui::PanelPower{false});
+    // The gps task closes the receiver's link before its supply goes off.
+    postWithin([] { return gps::post(gps::Power{false}); });
     waitForSwitchOffThenPowerDown();
 }
 
@@ -472,6 +496,11 @@ void setAutoPowerOffMinutes(int minutes)
 {
     autoOffMinutes.store(minutes < 0 ? 0 : minutes, std::memory_order_relaxed);
     noteActivity();
+}
+
+bool switchedOff()
+{
+    return switchedOffNow.load();
 }
 
 void stopFeedingWatchdog()

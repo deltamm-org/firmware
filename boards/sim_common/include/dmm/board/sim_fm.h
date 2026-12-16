@@ -42,6 +42,12 @@ public:
     void setMicrophoneMuted(bool) {}
     void setGpsPower(bool) {}
     void setMicrophoneLevel(unsigned) {}
+    void switchOff()
+    {
+        dmm::services::log::info("sim") << "transceiver off";
+        m_mode = Mode::Idle;
+        m_asleep = false;
+    }
     bool debugCommand(std::string_view) { return false; }
     const char *debugHelp() const { return "none"; }
 

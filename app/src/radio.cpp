@@ -52,6 +52,8 @@ logic::PttKey pttKey;
 logic::Latest<UseChannel> channelAsked;
 // A nudge waits in the inbox; one is enough.
 std::atomic<bool> nudged{false};
+// The radio is to switch off (switchOff()); it never switches on again.
+std::atomic<bool> offAsked{false};
 // The channel taken from channelAsked, kept off the task's stack.
 UseChannel channelTaken;
 // What the radio does on the air, kept for other tasks.
@@ -554,6 +556,10 @@ void dmrReceive()
 // ends on leaving DMR.
 void receive()
 {
+    // Switching off, the receiver is not tuned again.
+    if (offAsked.load()) {
+        return;
+    }
     if (fmChannel.digital) {
         dmrReceive();
     } else {
@@ -877,10 +883,14 @@ void dropStaleReports(os::Ticks ms)
     }
 }
 
-// The call being set up is no longer asked for: its PTT went up, or the
-// console's timed PTT ran out. Nothing may go on the air for it then.
+// The call being set up is no longer asked for: its PTT went up, the
+// console's timed PTT ran out, or the radio is switching off. Nothing may
+// go on the air for it then; a search ends early.
 bool pttReleasedMeanwhile()
 {
+    if (offAsked.load()) {
+        return true;
+    }
     switch (callBy) {
     case CallBy::Key:
         return pttKey.released();
@@ -1799,6 +1809,48 @@ void handle(Message &message)
         message);
 }
 
+// Switched off, the radio takes only a GPS supply switch-off.
+void takeWhileOff(const Message &m)
+{
+    if (!logic::takenWhileOff(m)) {
+        return;
+    }
+    fm->setGpsPower(false);
+    log::info("gps") << "receiver power off";
+    gps::post(gps::Supply{false});
+}
+
+// Ends any transmission and puts the chips into their lowest-power state;
+// from then on the radio takes no command that reaches them but a GPS
+// supply switch-off. Only a restart brings it back.
+[[gnu::noinline]] void switchOffForGood()
+{
+    endSave();
+    pttTimed = false;
+    stopTransmit("switching off");
+    endCall("switched off");
+    setSpeaker(false);
+    fm->switchOff();
+    bool basebandOff = true;
+    withBaseband([&basebandOff](auto &b) { basebandOff = b.switchOff(); });
+    chipsReady.store(false);
+    channelUsed = false;
+    forgetHeard();
+    showCarrier(false);
+    log::info("radio") << "switched off: receiver and transmitter off, PTT ignored"
+                       << (basebandOff ? "" : "; the baseband did not take its low-power mode");
+    for (std::size_t i = 0; i < deferredCount; ++i) {
+        takeWhileOff(deferred[i]);
+    }
+    deferredCount = 0;
+    while (!os::stopRequested()) {
+        Message m;
+        if (inbox.receive(m, IdleWaitMs)) {
+            takeWhileOff(m);
+        }
+    }
+}
+
 void radioMain(void *)
 {
     startFm();
@@ -1825,6 +1877,13 @@ void radioMain(void *)
         // made from here on posts a new one.
         if (got && std::holds_alternative<Nudge>(m)) {
             nudged.store(false);
+        }
+        if (offAsked.load()) {
+            if (got) {
+                takeWhileOff(m);
+            }
+            switchOffForGood();
+            return;
         }
         // The channel asked for before the message: what the UI posts
         // after a channel change finds that channel in use.
@@ -1951,6 +2010,12 @@ void setPtt(bool down)
     } else {
         pttKey.release();
     }
+    nudge();
+}
+
+void switchOff()
+{
+    offAsked.store(true);
     nudge();
 }
 

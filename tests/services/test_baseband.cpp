@@ -640,3 +640,37 @@ TEST_CASE("the slot line leads by the calibrated time at High, 20 steps less at 
     REQUIRE(baseband.startDigitalCall(settings, lc, 430'475'000, false, PowerLevel::Low));
     CHECK(offset() == std::vector<std::uint8_t>{0x08, 0x7A, 0x00, 0x82, 1, 2, 3, 4, 5, 6});
 }
+
+TEST_CASE("switching off idles the chip, then puts it and the codec into low power; commands are refused after")
+{
+    FakeSct3258 chip;
+    FakeBoard board;
+    Sct3258 sct(chip, noDelay);
+    Sct3258Baseband baseband(sct, board, Blob, TestAudio, testTrims);
+    CHECK_FALSE(baseband.switchOff()); // not started
+    REQUIRE(baseband.start());
+    chip.packets.clear();
+
+    CHECK(baseband.switchOff());
+    REQUIRE(chip.packets.size() == 3);
+    CHECK(chip.packets[0] == std::vector<std::uint8_t>{0x00, 0x19, 0x00});             // carrier off
+    CHECK(chip.packets[1] == std::vector<std::uint8_t>{0x00, 0x18, 0x00, 0x00, 0x00}); // idle
+    CHECK(chip.packets[2] == std::vector<std::uint8_t>{0x00, 0x15, 0x14});             // idle mode, codec off
+    CHECK_FALSE(baseband.info().running);
+    CHECK(baseband.info().problem != nullptr);
+
+    chip.packets.clear();
+    CHECK_FALSE(baseband.setWorkMode(dmm::services::BasebandWorkMode::Receive));
+    CHECK_FALSE(baseband.setSpeakerVolume(5));
+    CHECK_FALSE(baseband.setMicrophone(true));
+    dmm::services::dmr::ChannelSettings settings;
+    settings.colourCode = 1;
+    settings.slot = 1;
+    CHECK_FALSE(baseband.setDigital(settings, 433'450'000, 438'450'000, true));
+    const auto lc = dmm::services::dmr::FullLc::voiceCall({dmm::services::dmr::CallType::Group, 244}, 1234567);
+    CHECK_FALSE(baseband.startDigitalCall(settings, lc, 438'450'000, false, dmm::services::PowerLevel::Low));
+    CHECK_FALSE(baseband.wakeRepeater(settings, 1234567));
+    CHECK_FALSE(baseband.endDigitalCall(settings, lc));
+    CHECK(chip.packets.empty());
+    CHECK_FALSE(baseband.switchOff());
+}

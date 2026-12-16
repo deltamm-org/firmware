@@ -20,6 +20,7 @@ os::Task<384> inputTask;
 board::Input *devices = nullptr;
 
 constexpr os::Ticks StepMs = 10;
+constexpr os::Ticks OffStepMs = 100;
 constexpr os::Ticks VolumeEveryMs = 50;
 /// Volume changes smaller than this (in 0..1000) are noise.
 constexpr int VolumeStep = 5;
@@ -78,6 +79,11 @@ void inputMain(void *)
 
     os::Ticks wake = os::nowMs();
     while (!os::stopRequested()) {
+        // Switched off, keys and knobs are left unread until the restart.
+        if (system::switchedOff()) {
+            os::sleepUntil(wake, OffStepMs);
+            continue;
+        }
         const KeyMask before = debouncer.pressed();
         debouncer.update(dev.readKeys(), os::nowMs(), [](const KeyDebouncer::Event &e) {
             if (e.type != KeyDebouncer::EventType::Repeat) {

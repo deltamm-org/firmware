@@ -82,6 +82,11 @@ enum class BasebandWorkMode : std::uint8_t
 ///   AllSent event follows once it has gone out.
 /// - wakeRepeater(settings, source): sends the control blocks that wake
 ///   an idle repeater; the AllSent event follows once they have gone out.
+/// - switchOff(): for the radio's off state: receiving and transmitting
+///   end, and the chip and the audio path behind it go into a low-power
+///   state. Only start() brings them back; every other command but
+///   debugCommand() is refused until then. False if the chip was not
+///   running or did not take it.
 /// - debugCommand(text), debugHelp(): the chip's own console commands, for
 ///   experiments; results go to the log, also when start() failed. False
 ///   if @p text is none of them.
@@ -105,6 +110,7 @@ concept Baseband = requires(T &bb, const T &state, int step, std::uint16_t hz, s
     { bb.startDigitalCall(dmrSettings, lc, receiveHz, on, level) } -> std::same_as<bool>;
     { bb.endDigitalCall(dmrSettings, lc) } -> std::same_as<bool>;
     { bb.wakeRepeater(dmrSettings, receiveHz) } -> std::same_as<bool>;
+    { bb.switchOff() } -> std::same_as<bool>;
     { bb.debugCommand(text) } -> std::same_as<bool>;
     { state.debugHelp() } -> std::same_as<const char *>;
 };
