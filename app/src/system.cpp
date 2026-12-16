@@ -9,6 +9,7 @@
 
 #include "dmm/lib/format.h"
 #include "dmm/os/os.h"
+#include "dmm/services/auto_power_off.h"
 #include "dmm/services/battery.h"
 #include "dmm/services/clock.h"
 #include "dmm/services/log.h"
@@ -23,6 +24,7 @@ namespace {
 
 using services::Leds;
 namespace log = services::log;
+namespace power = services::power;
 
 Platform *platform = nullptr;
 os::Task<384> systemTask;
@@ -358,6 +360,8 @@ void systemMain(void *)
     os::Ticks sinceClock = 0;
     bool switchWasOff = false;
     bool emptyReported = false;
+    services::AutoPowerOff autoOff;
+    int autoOffSet = 0;
     while (!os::stopRequested()) {
         feedWatchdog();
         const os::Ticks now = os::nowMs();
@@ -397,8 +401,17 @@ void systemMain(void *)
             }
         }
 
+        // On the air, or the speaker open on a call or a signal, is use too;
+        // an FM speaker held open by the squelch setting alone is not.
+        const radio::Activity air = radio::activity();
         const int minutes = autoOffMinutes.load(std::memory_order_relaxed);
-        if (minutes > 0 && idleForMs() >= static_cast<os::Ticks>(minutes) * 60'000u) {
+        if (minutes != autoOffSet) {
+            autoOffSet = minutes;
+            autoOff.setMinutes(minutes, now);
+        }
+        const bool heard = power::isHeld(power::AwakeReason::Carrier) && (air != radio::Activity::FmReceive || radio::carrier());
+        const bool inUse = power::isHeld(power::AwakeReason::Transmit) || heard;
+        if (autoOff.update(now, idleForMs(), inUse)) {
             softOff("auto power-off");
             return;
         }
@@ -406,7 +419,6 @@ void systemMain(void *)
         // Green while a carrier or FM is heard, blue while DMR is, red on
         // the air; while the battery is low the red LED blinks when not
         // transmitting.
-        const radio::Activity air = radio::activity();
         const bool lowBlink = battery().low() && now % (2 * LowBatteryBlinkMs) < LowBatteryBlinkMs;
         platform->leds.set(Leds::Led::Green,
             air == radio::Activity::FmReceive || (air != radio::Activity::Transmit && radio::carrier()));
@@ -448,6 +460,11 @@ os::Ticks idleForMs()
 void noteActivity()
 {
     services::power::activity();
+    noteUse();
+}
+
+void noteUse()
+{
     lastActivity.store(os::nowMs(), std::memory_order_relaxed);
 }
 

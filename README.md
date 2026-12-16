@@ -57,7 +57,8 @@ side keys and knob, with auto lock and forced lock.
 
 **Battery.** Battery save cycles the receiver while the radio is idle,
 with the codeplug's setting, and the backlight goes off after its light
-time. A battery monitor and auto power-off.
+time. A battery monitor, and auto power-off after a time without use
+(set from the console for now).
 
 **GPS.** The built-in receiver, on or off with the codeplug's setting or
 from the menu, using the satellite systems the codeplug or the menu

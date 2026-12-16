@@ -94,6 +94,9 @@ void inputMain(void *)
         if (debouncer.pressed() != before) {
             system::noteActivity();
             ui::post(ui::Keys{debouncer.pressed()});
+        } else if (debouncer.pressed() != 0) {
+            // A key held is use until it is released.
+            system::noteUse();
         }
 
         const std::int32_t raw = dev.encoderPosition();
