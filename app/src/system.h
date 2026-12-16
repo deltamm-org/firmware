@@ -4,6 +4,7 @@
 #pragma once
 
 #include "dmm/app/app.h"
+#include "dmm/services/band_plan.h"
 
 #include <cstdint>
 #include <optional>
@@ -42,5 +43,9 @@ void reportClock();
 /// The radio's calibration once it has been read and looks valid, else
 /// nullptr. Read-only after that, from any task.
 const board::Calibration *calibration();
+
+/// Where the radio may transmit, from its own settings; until they are
+/// read, or when they cannot be, services::UnknownBandPlan. From any task.
+const services::BandPlan &bandPlan();
 
 } // namespace dmm::app::system

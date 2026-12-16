@@ -16,7 +16,8 @@ endorsed by AnyTone or the makers of the chips it drives.
 
 **FM radio.** Receive and transmit using the radio's own factory
 calibration. Squelch levels, repeater offsets, four power levels, a
-transmit timeout and amateur-band limits. CTCSS and DCS tones both ways,
+transmit timeout, and transmit limits from the radio's own band setting,
+always inside the amateur bands. CTCSS and DCS tones both ways,
 with the codeplug's squelch mode (implemented, not yet tested on the
 radio).
 

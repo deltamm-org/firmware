@@ -48,6 +48,9 @@ struct Platform
     services::AudioHardware *audio = nullptr;
     /// The radio's calibration, read from storage at start, or nullptr.
     board::Calibration *calibration = nullptr;
+    /// The radio's own transmit limits, read from storage at start, or
+    /// nullptr: then the radio never transmits.
+    board::Bands *bands = nullptr;
     /// The radio's channels, zones and settings, or nullptr.
     services::CodeplugSource *codeplug = nullptr;
     /// Keeps settings changed on the radio in the codeplug, or nullptr.

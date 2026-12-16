@@ -3,6 +3,7 @@
 
 #include "sim_storage.h"
 
+#include "dmm/services/d878uv2_bands.h"
 #include "dmm/services/d878uv2_calibration.h"
 
 namespace {
@@ -24,6 +25,11 @@ SimStorage::SimStorage()
     for (std::uint32_t i = 0; i < 4; ++i) {
         put(D878Uv2Calibration::CopyA + D878Uv2Calibration::BlockBytes - 4 + i, valid[i]);
     }
+    // Radio information: band code 3, transmit 144-146 and 430-440 MHz.
+    using dmm::services::D878Uv2Bands;
+    putBytes(D878Uv2Bands::CopyA, {0, 0, 0, 3});
+    putBytes(D878Uv2Bands::CopyA + 0x10, {'D', '8', '7', '8', 'U', 'V', '2'});
+    markValid(D878Uv2Bands::CopyA);
     putSampleCodeplug();
 }
 

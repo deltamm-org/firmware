@@ -13,8 +13,9 @@
 #include <mutex>
 
 /// A 256 MB data flash holding a calibration copy marked valid (no battery
-/// offset) and a small sample codeplug: two zones, four channels and the
-/// VFOs. Unwritten bytes read 0xFF, as on an erased chip.
+/// offset), radio information with a band code and a small sample
+/// codeplug: two zones, four channels and the VFOs. Unwritten bytes read
+/// 0xFF, as on an erased chip.
 class SimStorage final : public dmm::services::Storage
 {
 public:
