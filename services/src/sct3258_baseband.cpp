@@ -590,7 +590,8 @@ bool Sct3258Baseband::sendFirstFrame(std::uint8_t colourCode, std::uint8_t prope
 
 bool Sct3258Baseband::leaveReceive()
 {
-    // No carrier any more: the chip is told before it transmits or retunes.
+    // No carrier any more: the chip is told before it transmits, retunes or
+    // idles.
     const std::uint8_t carrier[] = {Sct3258::CarrierReady, 0};
     if (m_chip.control(carrier, SwitchMs) != 0) {
         warn("carrier off not taken");
@@ -690,6 +691,23 @@ bool Sct3258Baseband::setCarrier(bool present)
     m_digitalSet = false;
     const std::uint8_t carrier[] = {Sct3258::CarrierReady, static_cast<std::uint8_t>(present ? 1 : 0)};
     return m_info.running && m_chip.control(carrier) == 0;
+}
+
+bool Sct3258Baseband::stopReceiving()
+{
+    // Idle only once the chip has taken the carrier's end, with as long for
+    // that answer as before a retune or a transmission.
+    m_digitalSet = false;
+    if (!m_info.running || !leaveReceive()) {
+        return false;
+    }
+    const std::uint8_t idle[] = {Sct3258::WorkMode, Sct3258::WorkIdle, 0, 0};
+    const int status = m_chip.control(idle);
+    if (status != 0) {
+        warn("idle mode", status);
+        return false;
+    }
+    return true;
 }
 
 bool Sct3258Baseband::setMicrophone(bool on)

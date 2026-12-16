@@ -338,6 +338,57 @@ TEST_CASE("a slot's sync search restarts only on a digital reception")
     CHECK_FALSE(baseband.searchSlot(1));
 }
 
+TEST_CASE("stopping a reception waits for a slow carrier-off answer before idling")
+{
+    FakeSct3258 chip;
+    FakeBoard board;
+    auto wait = [&chip](unsigned us) { chip.wait(us); };
+    Sct3258 sct(chip, wait);
+    Sct3258Baseband baseband(sct, board, Blob, TestAudio, testTrims);
+    REQUIRE(baseband.start());
+    dmm::services::dmr::ChannelSettings settings;
+    REQUIRE(baseband.setDigital(settings, 433'450'000, 433'450'000, false));
+
+    // The chip answers "no carrier" after 300 ms, as it can in digital
+    // receive; idle goes only once it has.
+    chip.lateField = 0x19;
+    chip.lateUs = 300'000;
+    chip.packets.clear();
+    CHECK(baseband.stopReceiving());
+    REQUIRE(chip.packets.size() == 2);
+    CHECK(chip.packets[0] == std::vector<std::uint8_t>{0x00, 0x19, 0x00});
+    CHECK(chip.packets[1] == std::vector<std::uint8_t>{0x00, 0x18, 0x00, 0x00, 0x00});
+    CHECK(baseband.info().refusedInRow == 0);
+
+    // An answer that never comes, in digital receive: idle is not sent and
+    // the stop fails.
+    chip.lateField = 0;
+    REQUIRE(baseband.setDigital(settings, 433'450'000, 433'450'000, false));
+    chip.lateField = 0x19;
+    chip.lateUs = 10'000'000;
+    chip.packets.clear();
+    CHECK_FALSE(baseband.stopReceiving());
+    REQUIRE(chip.packets.size() == 1);
+    CHECK(chip.packets[0] == std::vector<std::uint8_t>{0x00, 0x19, 0x00});
+    CHECK(baseband.info().refusedInRow == 1);
+
+    // The next digital reception is set up in full, as the chip's state is
+    // not known; taken, it clears the refusal.
+    chip.lateField = 0;
+    chip.packets.clear();
+    REQUIRE(baseband.setDigital(settings, 433'450'000, 433'450'000, false));
+    CHECK(chip.packets.size() == 7); // carrier off, idle, layer 2, colour code, receive mode, slot, carrier
+    CHECK(baseband.info().refusedInRow == 0);
+
+    // Not running: nothing is sent.
+    FakeSct3258 offChip;
+    Sct3258 offSct(offChip, noDelay);
+    Sct3258Baseband off(offSct, board, {}, TestAudio, testTrims);
+    CHECK_FALSE(off.start());
+    CHECK_FALSE(off.stopReceiving());
+    CHECK(offChip.packets.empty());
+}
+
 TEST_CASE("a digital retune starts with no carrier heard: reports from before it are dropped")
 {
     using Kind = dmm::services::dmr::Event::Kind;
