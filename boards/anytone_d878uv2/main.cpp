@@ -34,6 +34,7 @@
 #include "dmm/hal/gd32f30x/usbd.h"
 #include "dmm/hal/gd32f30x/watchdog.h"
 #include "dmm/os/os.h"
+#include "dmm/services/d878uv2_bands.h"
 #include "dmm/services/d878uv2_calibration.h"
 #include "dmm/services/d878uv2_codeplug.h"
 #include "dmm/services/d878uv2_storage.h"
@@ -348,6 +349,7 @@ void hal::boardMain()
     static dmm::services::D878Uv2Storage storage{flash};
     storage.start();
     static dmm::services::D878Uv2Calibration calibration;
+    static dmm::services::D878Uv2Bands bands{dmm::board::TransmitWithin};
     static dmm::services::D878Uv2Codeplug codeplug{storage};
     // Its own reader: the link task reads for the PC while the ui task
     // reads for itself.
@@ -461,6 +463,7 @@ void hal::boardMain()
         .baseband = &baseband,
         .audio = &audio,
         .calibration = &calibration,
+        .bands = &bands,
         .codeplug = &codeplug,
         .settingsStore = &settingsStore,
         .gps = &gps,

@@ -7,6 +7,7 @@
 #include "dmm/app/app.h"
 #include "dmm/board/sim_gps.h"
 #include "dmm/os/os.h"
+#include "dmm/services/d878uv2_bands.h"
 #include "dmm/services/d878uv2_calibration.h"
 #include "dmm/services/d878uv2_codeplug.h"
 #include "sim_audio.h"
@@ -37,6 +38,7 @@ int main(int argc, char *argv[])
     static SimGps gps;
     static SimRtc rtc;
     static dmm::services::D878Uv2Calibration calibration;
+    static dmm::services::D878Uv2Bands bands{dmm::board::TransmitWithin};
     static dmm::services::D878Uv2Codeplug codeplug{bridge->storage()};
     static auto keep = [](std::span<const dmm::services::D878Uv2SettingsStore::Piece> pieces) {
         return writeSettings(SimBridge::instance()->storage(), codeplug, pieces);
@@ -55,6 +57,7 @@ int main(int argc, char *argv[])
         .storage = &bridge->storage(),
         .audio = &audio,
         .calibration = &calibration,
+        .bands = &bands,
         .codeplug = &codeplug,
         .settingsStore = &settingsStore,
         .gps = &gps,

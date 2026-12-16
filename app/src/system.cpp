@@ -58,6 +58,7 @@ services::BatteryMonitor &battery()
     return monitor;
 }
 std::atomic<bool> calibrationReady{false};
+std::atomic<bool> bandsReady{false};
 bool batteryCalibrated = false;
 
 void feedWatchdog()
@@ -159,8 +160,52 @@ void softOff(const char *reason)
     waitForSwitchOffThenPowerDown();
 }
 
-// Reports the data flash and takes the battery offset from the radio's
-// calibration.
+// @p hz in MHz, the fraction only where there is one.
+void logMhz(log::Line &line, std::uint32_t hz)
+{
+    line << hz / 1'000'000;
+    if (hz % 1'000'000 != 0) {
+        line << "." << lib::zeroPadded(hz % 1'000'000 / 1000, 3);
+    }
+}
+
+[[gnu::noinline]] void logRanges(log::Line &line, const services::FrequencyRanges &ranges)
+{
+    if (ranges.empty()) {
+        line << "nowhere";
+        return;
+    }
+    const char *separator = "";
+    for (const services::FrequencyRange &r : ranges.view()) {
+        line << separator;
+        logMhz(line, r.lowHz);
+        line << "-";
+        logMhz(line, r.highHz);
+        separator = ", ";
+    }
+    line << " MHz";
+}
+
+// Reads the radio's own transmit limits; without them it never transmits.
+void loadBands()
+{
+    board::Bands *bands = platform->bands;
+    if (bands == nullptr) {
+        return;
+    }
+    if (!bands->load(*platform->storage)) {
+        log::error("bands") << bands->source() << "; transmitting is off";
+        return;
+    }
+    bandsReady.store(true, std::memory_order_release);
+    const services::BandPlan &plan = bands->plan();
+    log::Line line = log::info("bands");
+    line << bands->source() << "; transmit ";
+    logRanges(line, plan.transmit);
+}
+
+// Reports the data flash, reads the radio's transmit limits and takes the
+// battery offset from its calibration.
 void loadCalibration()
 {
     if (platform->storage == nullptr) {
@@ -176,6 +221,7 @@ void loadCalibration()
                          << info.sizeBytes / (1024 * 1024) << " MB, "
                          << (info.remappedBlocks < 0 ? "no remap table" : "remapped blocks: ")
                          << (info.remappedBlocks < 0 ? 0 : info.remappedBlocks);
+    loadBands();
     board::Calibration *cal = platform->calibration;
     if (cal == nullptr) {
         return;
@@ -440,6 +486,11 @@ void setClock(std::uint32_t utc, const char *source)
 void reportClock()
 {
     clockReportWanted.store(true);
+}
+
+const services::BandPlan &bandPlan()
+{
+    return bandsReady.load(std::memory_order_acquire) ? platform->bands->plan() : services::UnknownBandPlan;
 }
 
 const board::Calibration *calibration()

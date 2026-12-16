@@ -185,14 +185,6 @@ constexpr os::Ticks CarrierReportMs = 100;
 constexpr int LevelReads = 3;
 constexpr os::Ticks LevelEveryMs = 60;
 
-// Transmit only inside the 2 m and 70 cm amateur bands.
-struct Band
-{
-    std::uint32_t lowHz;
-    std::uint32_t highHz;
-};
-constexpr Band TransmitBands[] = {{144'000'000, 146'000'000}, {430'000'000, 440'000'000}};
-
 std::uint32_t ownDmrId()
 {
     return ownIdOverride != 0 ? ownIdOverride : dmrSettings.ownId;
@@ -200,12 +192,7 @@ std::uint32_t ownDmrId()
 
 bool transmitAllowed(std::uint32_t hz)
 {
-    for (const Band &b : TransmitBands) {
-        if (hz >= b.lowHz && hz <= b.highHz) {
-            return true;
-        }
-    }
-    return false;
+    return system::bandPlan().canTransmit(hz);
 }
 
 const char *routeName(FmTransmitAudio::Route route)
@@ -1010,7 +997,7 @@ CallStart startDigitalTransmit(services::FmChannel channel)
         return CallStart::Refused;
     }
     if (!transmitAllowed(channel.transmitHz)) {
-        logDmrRefused("outside the 2 m and 70 cm bands", "TX not allowed");
+        logDmrRefused("outside the radio's transmit bands", "TX not allowed");
         return CallStart::Refused;
     }
     // A reception just started has not reported a carrier on the air yet:
@@ -1340,7 +1327,7 @@ void startTransmit()
         return;
     }
     if (!transmitAllowed(channel.transmitHz)) {
-        log::warning("fm") << "PTT: " << mhz(channel.transmitHz).view() << " MHz is outside the 2 m and 70 cm bands";
+        log::warning("fm") << "PTT: " << mhz(channel.transmitHz).view() << " MHz is outside the radio's transmit bands";
         ui::post(ui::Notice{"TX not allowed"});
         return;
     }
