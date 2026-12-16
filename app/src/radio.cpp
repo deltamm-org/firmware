@@ -43,9 +43,9 @@ void withBaseband(F &&f)
 {
     app::withBaseband(baseband, f);
 }
-// Room for the deepest path, a channel change down to a baseband packet,
-// with an interrupt on top and a margin.
-os::Task<768> radioTask;
+// Room for the deepest path, a transmit start waiting for the repeater
+// down to a baseband packet, with an interrupt on top and a margin.
+os::Task<1024> radioTask;
 os::Queue<Message, 8> inbox;
 // What the UI asks for, as its latest state: the PTT key and the channel.
 logic::PttKey pttKey;
