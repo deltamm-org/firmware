@@ -343,3 +343,21 @@ TEST_CASE("the codec's microphone amplifier and AGC codes count half dB steps wi
     CHECK(aic::hplDb(-6) == 0x3A);
     CHECK(aic::hplDb(23) == 23);
 }
+
+TEST_CASE("a resting chip is woken before the next packet")
+{
+    FakeSct3258 chip;
+    Sct3258 sct(chip, noDelay);
+    std::uint8_t ack = 0;
+    REQUIRE(sct.boot(Blob, ack) == Sct3258::BootResult::Ready);
+    chip.packets.clear();
+    REQUIRE(sct.rest());
+    CHECK(sct.resting());
+    const std::uint8_t carrier[] = {Sct3258::CarrierReady, 1};
+    CHECK(sct.control(carrier) == 0);
+    CHECK_FALSE(sct.resting());
+    REQUIRE(chip.packets.size() == 3);
+    CHECK(chip.packets[0] == std::vector<std::uint8_t>{0x00, 0x15, 0x14});
+    CHECK(chip.packets[1] == std::vector<std::uint8_t>{0x00, 0x15, 0x00});
+    CHECK(chip.packets[2] == std::vector<std::uint8_t>{0x00, 0x19, 0x01});
+}
