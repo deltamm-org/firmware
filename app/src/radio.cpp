@@ -153,6 +153,9 @@ constexpr int MaxStaleEvents = 32;
 // SaveSettleMs after it may not have settled.
 os::Ticks saveWokeAt = 0;
 constexpr os::Ticks SaveSettleMs = 40;
+// The digital reception waits to listen again until the woken receiver
+// has settled.
+bool listenPending = false;
 
 // A console PTT that releases itself.
 bool pttTimed = false;
@@ -611,6 +614,8 @@ void receive()
     if (offAsked.load()) {
         return;
     }
+    // A new reception is set up whole; nothing waits to listen again.
+    listenPending = false;
     if (fmChannel.digital) {
         dmrReceive();
     } else {
@@ -814,8 +819,11 @@ void noteLevel(int dbm)
     readings = 0;
 }
 
+void listenWhenSettled();
+
 void pollDmr()
 {
+    listenWhenSettled();
     // The carrier for the green LED: read less often than on FM, unless
     // battery save cycles without timing or a call, and a look must find
     // it quickly.
@@ -1102,6 +1110,10 @@ CallStart startDigitalTransmit(services::FmChannel channel)
     // A reception just started, or woken from battery save, has not
     // reported a carrier on the air yet: the channel counts as quiet only
     // once it had time to.
+    while (listenPending) {
+        os::sleepMs(FmPollMs);
+        listenWhenSettled();
+    }
     const os::Ticks listened = os::nowMs() - digitalSince;
     if (!timingFound && !carrierHeard && listened < CarrierReportMs) {
         awaitDmrEvent(services::dmr::Event::Kind::CarrierFound, CarrierReportMs - listened);
@@ -1574,6 +1586,7 @@ void bringUp()
         fm->wakeReceiver();
         saveWokeAt = os::nowMs();
     }
+    listenPending = false;
     // The restarted chip knows nothing of the timing or call found before.
     if (fmChannel.digital) {
         endCall("restarted");
@@ -1703,14 +1716,16 @@ const char *saveSignal()
 void saveSleep()
 {
     // The digital reception stops looking first; otherwise the sleeping
-    // receiver passes for a carrier.
-    if (fmChannel.digital) {
+    // receiver passes for a carrier. One still waiting to listen again
+    // was never told to.
+    if (fmChannel.digital && !listenPending) {
         withBaseband([](auto &b) {
             if (b.info().running && !b.stopListening()) {
                 log::debug("dmr") << "carrier not taken away before the sleep";
             }
         });
     }
+    listenPending = false;
     fm->sleepReceiver();
     // Nothing is heard while asleep; the next look starts afresh.
     carrierGate.reset();
@@ -1734,7 +1749,8 @@ void saveSleep()
 }
 
 // Wakes a receiver battery save put to sleep. A DMR reception then looks
-// for a carrier again, as the receiver was off meanwhile.
+// for a carrier again once the receiver has settled, as it was off
+// meanwhile.
 void saveWake()
 {
     if (!fm->receiverAsleep()) {
@@ -1742,25 +1758,34 @@ void saveWake()
     }
     fm->wakeReceiver();
     saveWokeAt = os::nowMs();
-    if (fmChannel.digital) {
-        // What the baseband reported around the sleep is stale. One that
-        // lost its set-up meanwhile gets it anew; one that is not running
-        // has nothing to resume, as its start sets it up.
-        withBaseband([](auto &b) {
-            if (!b.info().running) {
-                return;
-            }
-            services::dmr::Event e;
-            for (int i = 0; i < MaxStaleEvents && b.nextEvent(e); ++i) {
-            }
-            if (!b.listenAgain()) {
-                logListening(b.setDigital(dmrSettings, fmChannel.receiveHz, dmrTransmitHz(), dmrRepeater));
-            }
-        });
-        // Listening starts afresh: a carrier on the air is reported within
-        // CarrierReportMs from here.
-        digitalSince = os::nowMs();
+    listenPending = fmChannel.digital;
+}
+
+// Has the digital reception listen again SaveSettleMs after the wake: told
+// sooner, the baseband takes the settling receiver's output for a signal.
+void listenWhenSettled()
+{
+    if (!listenPending || os::nowMs() - saveWokeAt < SaveSettleMs) {
+        return;
     }
+    listenPending = false;
+    // What the baseband reported around the sleep is stale. One that lost
+    // its set-up meanwhile gets it anew; one that is not running has
+    // nothing to resume, as its start sets it up.
+    withBaseband([](auto &b) {
+        if (!b.info().running) {
+            return;
+        }
+        services::dmr::Event e;
+        for (int i = 0; i < MaxStaleEvents && b.nextEvent(e); ++i) {
+        }
+        if (!b.listenAgain()) {
+            logListening(b.setDigital(dmrSettings, fmChannel.receiveHz, dmrTransmitHz(), dmrRepeater));
+        }
+    });
+    // Listening starts afresh: a carrier on the air is reported within
+    // CarrierReportMs from here.
+    digitalSince = os::nowMs();
 }
 
 // Sleeps or wakes the receiver as battery save asks.
