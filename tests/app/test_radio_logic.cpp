@@ -116,6 +116,29 @@ TEST_CASE("Latest: a value set over a waiting one can keep part of it")
     CHECK_FALSE(a.chosen);
 }
 
+TEST_CASE("Latest: a waiting value can be tested without taking it")
+{
+    Latest<int> latest;
+    bool tested = false;
+    auto isFive = [&tested](const int &v) {
+        tested = true;
+        return v == 5;
+    };
+    // Nothing waiting: false, and the test is not run.
+    CHECK_FALSE(latest.waitingAnd(isFive));
+    CHECK_FALSE(tested);
+    latest.set(5);
+    CHECK(latest.waitingAnd(isFive));
+    CHECK(tested);
+    latest.set(6);
+    CHECK_FALSE(latest.waitingAnd(isFive));
+    // Still waiting, to be taken as usual.
+    int v = 0;
+    CHECK(latest.take(v));
+    CHECK(v == 6);
+    CHECK_FALSE(latest.waitingAnd(isFive));
+}
+
 TEST_CASE("a transmission goes on through volume, GPS power and settings for the next one")
 {
     using namespace dmm::app::radio;

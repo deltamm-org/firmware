@@ -117,6 +117,20 @@ public:
 
     bool waiting() const { return m_waiting.load(); }
 
+    /// Whether a value is waiting and @p test(value) holds for it; nothing
+    /// is taken.
+    template <typename Test>
+    bool waitingAnd(Test test)
+    {
+        if (!m_waiting.load()) {
+            return false;
+        }
+        m_lock.lock();
+        const bool yes = m_waiting.load() && test(m_value);
+        m_lock.unlock();
+        return yes;
+    }
+
 private:
     os::Mutex m_lock;
     T m_value{};

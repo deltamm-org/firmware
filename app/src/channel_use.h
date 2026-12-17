@@ -23,4 +23,11 @@ bool receivesAlike(const services::Channel &now, std::uint8_t nowSquelch, const 
 /// transmission.
 bool keepsTransmission(const services::Channel &now, const services::Channel &next, bool chosen);
 
+/// Whether a call on the air, or one being set up, on channel @p now goes on
+/// when @p next is asked for: @p now is a channel in use (@p inUse, not a
+/// frequency set from the console), no new roaming zone is waiting
+/// (@p newZoneWaiting false), and keepsTransmission() holds.
+bool callGoesOn(bool inUse, bool newZoneWaiting, const services::Channel &now, const services::Channel &next,
+    bool chosen);
+
 } // namespace dmm::app::radio

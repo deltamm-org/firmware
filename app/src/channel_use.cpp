@@ -46,4 +46,10 @@ bool keepsTransmission(const services::Channel &now, const services::Channel &ne
         now.roaming == next.roaming && std::strncmp(now.name, next.name, sizeof now.name) == 0;
 }
 
+bool callGoesOn(bool inUse, bool newZoneWaiting, const services::Channel &now, const services::Channel &next,
+    bool chosen)
+{
+    return inUse && !newZoneWaiting && keepsTransmission(now, next, chosen);
+}
+
 } // namespace dmm::app::radio
