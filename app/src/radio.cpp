@@ -893,11 +893,21 @@ bool pttReleasedMeanwhile()
 }
 
 // The call or wake-up being set up is no longer asked for: its PTT went up,
-// or another channel was asked for. Nothing may go on the air on this
-// channel for it then; the next loop turn takes the new channel.
+// or another channel was asked for, not just a change of its squelch or
+// power. Nothing may go on the air on this channel for it then; the next
+// loop turn takes the new channel.
 bool setUpCancelled()
 {
-    return pttReleasedMeanwhile() || channelAsked.waiting();
+    if (pttReleasedMeanwhile()) {
+        return true;
+    }
+    if (!channelAsked.waiting()) {
+        return false;
+    }
+    const bool newZone = roam::newZoneWaiting();
+    return channelAsked.waitingAnd([newZone](const UseChannel &u) {
+        return !callGoesOn(channelUsed, newZone, usedChannel, u.channel, u.chosen);
+    });
 }
 
 // Messages that end a search early; the call a search was for then stays
@@ -1559,7 +1569,7 @@ void applyChannel(const UseChannel &u)
     endSave();
     const services::Channel &c = u.channel;
     if (transmitting) {
-        if (channelUsed && !roam::newZoneWaiting() && keepsTransmission(usedChannel, c, u.chosen)) {
+        if (callGoesOn(channelUsed, roam::newZoneWaiting(), usedChannel, c, u.chosen)) {
             keepTransmitting(c, u.squelch);
             return;
         }

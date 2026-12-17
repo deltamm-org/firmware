@@ -5,6 +5,7 @@
 
 #include <doctest/doctest.h>
 
+using dmm::app::radio::callGoesOn;
 using dmm::app::radio::keepsTransmission;
 using dmm::app::radio::receivesAlike;
 using dmm::services::Channel;
@@ -201,4 +202,19 @@ TEST_CASE("a chosen channel, or another frequency, mode or transmit set-up, ends
     d = dmrChannel();
     d.roaming = true;
     CHECK_FALSE(keepsTransmission(dmrChannel(), d, false));
+}
+
+TEST_CASE("a call goes on through a squelch or power change on the channel in use only")
+{
+    Channel c = fmChannel();
+    c.power = PowerLevel::Low;
+    c.squelchMode = SquelchMode::Tone;
+    CHECK(callGoesOn(true, false, fmChannel(), c, false));
+    // A frequency set from the console is no channel in use.
+    CHECK_FALSE(callGoesOn(false, false, fmChannel(), c, false));
+    // A new roaming zone waiting is taken with the channel.
+    CHECK_FALSE(callGoesOn(true, true, fmChannel(), c, false));
+    // A channel chosen, or one set up otherwise.
+    CHECK_FALSE(callGoesOn(true, false, fmChannel(), c, true));
+    CHECK_FALSE(callGoesOn(true, false, fmChannel(), dmrChannel(), false));
 }
