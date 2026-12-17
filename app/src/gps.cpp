@@ -160,10 +160,16 @@ void gpsMain(void *)
             break;
         case GpsSupply::Action::Restart:
             port->stop();
+            askSupply(false);
+            if (schedule.settling()) {
+                // The fix is in and the receiver sleeps in a moment anyway;
+                // it starts afresh at the next wake.
+                log::debug("gps") << "receiver silent after the fix; off until the next wake";
+                break;
+            }
             log::warning("gps") << "no data from the receiver for " << GpsSupply::SilentMs / 1000 << " s (" << bytes
                                 << " bytes so far); switching it off and on, try " << supply.restarts() << " of "
                                 << GpsSupply::MaxRestarts;
-            askSupply(false);
             if (!silentReported) {
                 silentReported = true;
                 tellUi();
