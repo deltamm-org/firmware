@@ -58,6 +58,9 @@ public:
     /// What to do with the receiver now, given whether it is powered.
     Action update(std::uint32_t now, bool powered);
 
+    /// This start has its fix and the receiver only settles before it
+    /// sleeps: a silence now costs nothing, so it needs no restart.
+    bool settling() const { return m_enabled && m_fixSinceWake && !continuous(); }
     /// The receiver sleeps by choice: the GPS is enabled but switched off.
     bool asleep(bool powered) const { return m_enabled && !powered; }
     /// The shortest need, or 0 when no client needs a position.
