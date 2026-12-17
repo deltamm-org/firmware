@@ -1725,6 +1725,14 @@ void saveSleep()
             }
         });
     }
+    // The baseband rests with the receiver; the next command wakes it.
+    if (fmChannel.digital) {
+        withBaseband([](auto &b) {
+            if (b.info().running && !b.rest()) {
+                log::debug("dmr") << "baseband did not rest";
+            }
+        });
+    }
     listenPending = false;
     fm->sleepReceiver();
     // Nothing is heard while asleep; the next look starts afresh.
