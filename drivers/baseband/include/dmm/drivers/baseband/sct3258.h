@@ -112,7 +112,8 @@ public:
     static constexpr std::uint8_t WorkTransmit = 2;
 
     // CHIP_LOWPWR values: the idle mode halts the chip's processor clock
-    // and keeps its state.
+    // and keeps its state; any command wakes it. Normal runs it again.
+    static constexpr std::uint8_t LowPowerNormal = 0x00;
     static constexpr std::uint8_t LowPowerIdle = 0x04;
     static constexpr std::uint8_t LowPowerCodecOff = 0x10;
 
@@ -171,6 +172,11 @@ public:
     /// Sends a control field and checks the chip's answer: the same field
     /// with status 0. Returns the status, or -1 without an answer.
     int control(std::span<const std::uint8_t> fields, unsigned timeoutMs = 100);
+    /// Puts the chip into its idle with the codec powered down. The next
+    /// packet sent to it wakes it first. The chip answers only once woken,
+    /// so this cannot tell whether it was taken: always true.
+    bool rest();
+    bool resting() const { return m_resting; }
     /// As control(), in a packet of @p type (TypeDmr for DMR fields).
     int control(std::uint8_t type, std::span<const std::uint8_t> fields, unsigned timeoutMs = 100);
 
@@ -208,6 +214,10 @@ public:
 
 private:
     int m_lastFrameReply = -1;
+    bool m_resting = false;
+    // The wake's own answer, after the late one to the rest.
+    static constexpr unsigned WakeAnswerMs = 20;
+    void wake();
     int m_refusedInRow = 0;
     struct Report
     {

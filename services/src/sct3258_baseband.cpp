@@ -162,6 +162,7 @@ bool Sct3258Baseband::start()
 {
     // Anything else the chip is told may change its receive set-up.
     m_digitalSet = false;
+    m_rested = false;
     m_info = {};
     if (m_blob.empty()) {
         return fail("this build has no boot program (configure with DMM_STOCK_FIRMWARE)");
@@ -394,6 +395,7 @@ bool Sct3258Baseband::setDigital(
     // during the set-up came before it, from the reception left.
     m_chip.dropReports();
     m_digitalSet = true;
+    m_rested = false;
     m_digitalTrimsSent = trims;
     m_colourCodeSent = cc[1];
     return true;
@@ -649,10 +651,27 @@ bool Sct3258Baseband::stopListening()
     return m_chip.control(carrier) == 0;
 }
 
+bool Sct3258Baseband::rest()
+{
+    if (!m_info.running || !m_digitalSet) {
+        return false;
+    }
+    m_rested = m_chip.rest();
+    return m_rested;
+}
+
 bool Sct3258Baseband::listenAgain()
 {
     if (!m_info.running || !m_digitalSet) {
         return false;
+    }
+    // Woken from its idle, the chip receives again only once told to.
+    if (m_rested) {
+        const std::uint8_t work[] = {Sct3258::WorkMode, Sct3258::WorkReceive, 0, 0};
+        if (m_chip.control(work) != 0) {
+            return false;
+        }
+        m_rested = false;
     }
     // Carrier ready, as at the end of the set-up: the chip looks for a
     // carrier and the slots' timing again.

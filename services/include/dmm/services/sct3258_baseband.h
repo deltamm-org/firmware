@@ -133,6 +133,8 @@ public:
     bool stopListening();
     /// False unless the digital reception is set up and the chip took it.
     bool listenAgain();
+    /// False unless the digital reception is set up and the chip took it.
+    bool rest();
     bool startDigitalCall(const dmr::ChannelSettings &settings, const dmr::FullLc &lc, std::uint32_t transmitHz, bool timed,
         PowerLevel level);
     bool endDigitalCall(const dmr::ChannelSettings &settings, const dmr::FullLc &lc);
@@ -187,6 +189,9 @@ private:
     // The digital receive settings the chip has, so that a retune sends only
     // what changed; m_digitalSet false: send them all.
     bool m_digitalSet = false;
+    // Rested since the digital reception last listened: it is set to
+    // receive again before it listens.
+    bool m_rested = false;
     std::optional<DigitalTrims> m_digitalTrimsSent;
     std::uint8_t m_colourCodeSent = 0;
 };
