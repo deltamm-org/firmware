@@ -132,9 +132,9 @@ TEST_CASE("a carrier holds for its window from its start, through short dropouts
     CHECK(h.update(700, true, 720));
     CHECK(h.update(819, true, 720));
     CHECK_FALSE(h.update(820, true, 720));  // its window is over
-    CHECK_FALSE(h.update(2000, true, 720)); // still the same carrier
-    CHECK_FALSE(h.update(2010, false, 720));
-    CHECK(h.update(2020, true, 720)); // gone after its window: a new one
+    CHECK_FALSE(h.update(1300, true, 720)); // still the same carrier
+    CHECK_FALSE(h.update(1310, false, 720));
+    CHECK(h.update(1320, true, 720)); // gone after its window: a new one
 
     CarrierHold g;
     CHECK(g.update(0, true, 2200));
@@ -143,8 +143,48 @@ TEST_CASE("a carrier holds for its window from its start, through short dropouts
     CHECK(g.update(600, true, 2200));        // a new one
     g.reset();
     CHECK(g.update(700, true, 2200)); // after a reset, new again
+    for (std::uint32_t t = 1000; t < 2900; t += 300) {
+        CHECK(g.update(t, true, 2200));
+    }
     CHECK(g.update(2899, true, 2200));
     CHECK_FALSE(g.update(2900, true, 2200));
+}
+
+TEST_CASE("a carrier's hold can be read without a step while it is not known")
+{
+    // Looked at in turn with another channel: back after 160 ms, the
+    // carrier still on is the same one, past its window.
+    CarrierHold h;
+    CHECK(h.update(0, true, 720));
+    CHECK(h.holds(100, 720));
+    CHECK(h.present());
+    CHECK(h.update(350, true, 720));
+    CHECK(h.update(700, true, 720));
+    CHECK_FALSE(h.holds(860, 720)); // away; its window is over
+    CHECK(h.present());
+    CHECK_FALSE(h.update(880, true, 720)); // heard again: not a new one
+    CHECK_FALSE(h.update(1000, false, 720));
+    CHECK_FALSE(h.present()); // gone after its window
+    CHECK(h.update(1010, true, 720));
+    CHECK(h.started());
+    // Not read for longer than a dropout: gone, also without a step.
+    CHECK_FALSE(h.holds(1600, 720));
+    // Heard again after that time away with no step: a new carrier, with
+    // its own window, which another call may carry.
+    CHECK(h.present());
+    CHECK(h.update(3000, true, 720));
+    CHECK(h.started());
+    CHECK(h.update(3100, true, 720));
+    CHECK_FALSE(h.started());
+    CHECK(h.update(3400, true, 720));
+    CHECK_FALSE(h.update(3720, true, 720));
+    CHECK(h.sinceMs() == 3000);
+    // Heard lately while steps went on elsewhere.
+    CHECK(h.lately(4000));
+    CHECK_FALSE(h.lately(4300));
+    // A battery save cycle away is not long enough for a new one.
+    CHECK_FALSE(h.update(4300, true, 720));
+    CHECK_FALSE(h.started());
 }
 
 TEST_CASE("the cycle does not start on a signal or within a hold")
