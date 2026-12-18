@@ -43,6 +43,8 @@ enum class BasebandWorkMode : std::uint8_t
 ///
 /// - start(): powers the chip up, loads it and sets up the analog audio
 ///   path. Takes a few seconds. info(): how it went.
+/// - running(): true from a start() that succeeded until the next start()
+///   or switchOff(); reads no hardware.
 /// - setSpeakerVolume(step): 0..SpeakerVolumeSteps.
 /// - playTone(hz, ms, percent): a tone on the speaker path at @p percent
 ///   of full scale.
@@ -96,6 +98,7 @@ concept Baseband = requires(T &bb, const T &state, int step, std::uint16_t hz, s
     dmr::Event &event, const dmr::FullLc &lc, PowerLevel level) {
     { bb.start() } -> std::same_as<bool>;
     { bb.info() } -> std::same_as<BasebandInfo>;
+    { state.running() } -> std::same_as<bool>;
     { bb.setSpeakerVolume(step) } -> std::same_as<bool>;
     { bb.playTone(hz, ms, percent) } -> std::same_as<bool>;
     { bb.setAnalog(on) } -> std::same_as<bool>;

@@ -113,6 +113,7 @@ public:
     /// Also writes the codec trims if the calibration has been read.
     bool start();
     BasebandInfo info();
+    bool running() const { return m_info.running; }
     bool setSpeakerVolume(int step);
     bool playTone(std::uint16_t hz, std::uint16_t ms, int percent);
     /// Also writes the codec trims if start() could not.

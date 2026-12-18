@@ -22,6 +22,9 @@ namespace dmm::app::radio::internal {
 inline constexpr int RepeaterWakeTries = 2;
 // The colour code of a check that heard no burst.
 inline constexpr std::uint8_t NoColourCode = 0xFF;
+// Logged when a DMR transmission or a search is refused because the
+// baseband is not running.
+inline constexpr const char *BasebandNotRunning = "the baseband is not running";
 
 // The radio works through these frequencies and colour code from now on;
 // the receiver follows at the next receive or listen.
@@ -65,10 +68,12 @@ enum class Wake : std::uint8_t
 {
     Answered,
     NoAnswer,
-    Refused, // the transmitter refused; @p problem says why
+    Refused, // not sent: the baseband is not running or the transmitter refused; @p problem says why
     Stopped, // PTT went up or the channel changed before the repeater answered
 };
 Wake wakeRepeater(int tries, const char *&problem);
+// The baseband is up: without it no DMR transmission is keyed.
+bool basebandRunning();
 // The level of the repeater on the air here, over a few reads.
 services::roaming::LevelMean readLevel();
 // Receives on the frequency set by useRepeater() again, after listening

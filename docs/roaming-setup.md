@@ -180,6 +180,9 @@ settings:
   not answer, or no repeater is in use yet, the radio searches and the
   call goes out through the repeater it found, as long as PTT is still
   held. This is the same with auto roaming off.
+- **`No DMR`** at PTT or on the side key: the radio's DMR part is not
+  working (for example after a failed start); no search runs and nothing
+  is sent.
 - **Listening** (auto roaming on): while the repeater in use is not
   clearly good, the radio briefly listens to the other pairs, without
   transmitting: during the

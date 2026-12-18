@@ -101,6 +101,7 @@ TEST_CASE("without a boot program or an answer the baseband reports why and stay
         CHECK_FALSE(baseband.start());
         CHECK(board.powerUps == 0);
         CHECK(baseband.info().problem != nullptr);
+        CHECK_FALSE(baseband.running());
         CHECK_FALSE(baseband.setSpeakerVolume(5));
         CHECK_FALSE(baseband.playTone(1000, 100, 50));
     }
@@ -113,6 +114,7 @@ TEST_CASE("without a boot program or an answer the baseband reports why and stay
         CHECK_FALSE(baseband.start());
         CHECK(board.powerUps == 1);
         CHECK_FALSE(baseband.info().running);
+        CHECK_FALSE(baseband.running());
         CHECK(chip.packets.empty());
     }
 }
@@ -648,7 +650,9 @@ TEST_CASE("switching off idles the chip, then puts it and the codec into low pow
     Sct3258 sct(chip, noDelay);
     Sct3258Baseband baseband(sct, board, Blob, TestAudio, testTrims);
     CHECK_FALSE(baseband.switchOff()); // not started
+    CHECK_FALSE(baseband.running());
     REQUIRE(baseband.start());
+    CHECK(baseband.running());
     chip.packets.clear();
 
     CHECK(baseband.switchOff());
@@ -657,6 +661,7 @@ TEST_CASE("switching off idles the chip, then puts it and the codec into low pow
     CHECK(chip.packets[1] == std::vector<std::uint8_t>{0x00, 0x18, 0x00, 0x00, 0x00}); // idle
     CHECK(chip.packets[2] == std::vector<std::uint8_t>{0x00, 0x15, 0x14});             // idle mode, codec off
     CHECK_FALSE(baseband.info().running);
+    CHECK_FALSE(baseband.running());
     CHECK(baseband.info().problem != nullptr);
 
     chip.packets.clear();

@@ -266,6 +266,8 @@ struct Probe
         const Wake w = wakeRepeater(tries, problem);
         p.answered = w == Wake::Answered;
         p.stopped = w == Wake::Stopped;
+        // Refused, no wake-up went out: the repeater did not fail to answer.
+        p.woken = w != Wake::Refused;
     }
     if (p.answered) {
         // One reading varies by a few dB from one transmission to the next:
@@ -328,6 +330,11 @@ lib::StaticString<12> seconds(std::uint32_t ms)
     }
 }
 
+[[gnu::noinline, gnu::cold]] void logNoSearch()
+{
+    log::info("roam") << "search not started: " << (HasBaseband ? BasebandNotRunning : "no baseband");
+}
+
 [[gnu::noinline]] bool searchZone(SearchCause cause, bool skipCurrent)
 {
     const std::size_t count = sitesKnown();
@@ -335,7 +342,9 @@ lib::StaticString<12> seconds(std::uint32_t ms)
         ui::post(ui::Notice{"No roaming zone"});
         return false;
     }
-    if constexpr (!HasBaseband) {
+    // Without the baseband running, no repeater can be woken or heard.
+    if (!HasBaseband || !basebandRunning()) {
+        logNoSearch();
         ui::post(ui::Notice{"No DMR"});
         return false;
     }
