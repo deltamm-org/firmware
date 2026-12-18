@@ -186,6 +186,9 @@ public:
     /// packet sent to it wakes it first. The chip answers only once woken,
     /// so this cannot tell whether it was taken: always true.
     bool rest();
+    /// Wakes a resting chip now, codec included; one awake is left as it
+    /// is. False if the chip did not take the wake.
+    bool wake();
     bool resting() const { return m_resting; }
     /// As control(), in a packet of @p type (TypeDmr for DMR fields).
     int control(std::uint8_t type, std::span<const std::uint8_t> fields, unsigned timeoutMs = ReplyMs);
@@ -248,7 +251,6 @@ private:
     bool m_resting = false;
     // The wake's own answer, after the late one to the rest.
     static constexpr unsigned WakeAnswerMs = 20;
-    void wake();
     int m_refusedInRow = 0;
     WaitTrace m_wait;
     void trace(const Packet &packet);
