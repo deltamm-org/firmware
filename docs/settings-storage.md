@@ -21,6 +21,7 @@ The code: `services/settings_store.h` (the interface the app uses),
 | GPS on or off; time zone | General settings | `Settings` |
 | Auto roaming (Menu > Roaming > Automatic); roaming zone | General settings | `Settings` |
 | Zone of each side | General settings | `Settings` |
+| Main side; dual watch on or off | General settings | `Settings` |
 | Place in each zone's channel list | Zone channel selections | `ZoneSelections` |
 | GPS satellite systems | Extended general settings | `SettingsExtension` |
 | A channel's power and squelch mode | The channel's record | `ChannelBanks` |
