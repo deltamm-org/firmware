@@ -2184,6 +2184,7 @@ bool alongsideMain()
     log::warning("radio") << "dual watch: the other side, " << mhz(fmChannel.receiveHz).view()
                           << " MHz, is not received (" << receiveRefusal << "); watching the main side only";
     ui::post(ui::Notice{"Other side: no RX"});
+    ui::post(ui::WatchRefused{true});
 }
 
 void tuneMain();
@@ -2324,7 +2325,10 @@ bool takeWatch(const UseChannel &u)
     otherChannel = u.watch;
     otherSquelch = u.watchSquelch;
     if (changed) {
-        otherRefused = false;
+        if (otherRefused) {
+            otherRefused = false;
+            ui::post(ui::WatchRefused{false});
+        }
         saveCarrier[1].reset();
         othersCall[1] = false;
         otherInbound.reset();

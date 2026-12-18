@@ -41,6 +41,26 @@ int tag(Display &d, int x, std::string_view text, Color fill, Color ink)
     return x + w;
 }
 
+// A side's letter on a filled box, in a band's rows [@p y, @p y + @p h)
+// from @p x: the box @p boxH tall from @p boxY, the letter in @p f centred
+// in it. Returns the x after it. Each pixel is painted once: the letter
+// with the box's colour behind it, the rest of the box, then the ground
+// above and below it.
+int sideTag(Display &d, const Font &f, int x, int y, int h, int boxY, int boxH, char letter, Color fill, Color ink)
+{
+    const int w = f.width + 4;
+    const int textY = boxY + (boxH - f.height) / 2;
+    const char text[] = {letter};
+    drawText(d, f, x + 2, textY, std::string_view(text, 1), ink, fill);
+    fillArea(d, x, boxY, w, textY - boxY, fill);
+    fillArea(d, x, textY, 2, f.height, fill);
+    fillArea(d, x + w - 2, textY, 2, f.height, fill);
+    fillArea(d, x, textY + f.height, w, boxY + boxH - textY - f.height, fill);
+    fillArea(d, x, y, w, boxY - y, p::Ground);
+    fillArea(d, x, boxY + boxH, w, y + h - boxY - boxH, p::Ground);
+    return x + w;
+}
+
 // Frequency as MHz with four decimals and no trailing zero past three.
 lib::StaticString<12> mhz(std::uint32_t hz)
 {
@@ -418,8 +438,55 @@ lib::StaticString<48> bottomText(const ChannelSelector &sel, const StandbyState 
 
 void StandbyScreen::drawBottom(Display &d, const ChannelSelector &sel, const StandbyState &s)
 {
+    if (s.watch.on && s.entry.empty()) {
+        drawWatch(d, s);
+        return;
+    }
     const auto text = bottomText(sel, s, (d.width() - 8) / Small.width);
     band(d, InfoY, d.height() - HintH - InfoY, {{4, InfoY + 5, text.view(), &Small, p::Dim}});
+}
+
+void StandbyScreen::drawWatch(Display &d, const StandbyState &s)
+{
+    // The other side: its letter, lit while it is heard; its channel's
+    // name, bright while heard; then where it receives, on the right, or
+    // that it is not received.
+    const WatchView &v = s.watch;
+    const int h = d.height() - HintH - InfoY;
+    fillArea(d, 0, InfoY, 4, h, p::Ground);
+    const int tagEnd =
+        sideTag(d, Body, 4, InfoY, h, InfoY + 3, Body.height + 2, v.otherSide, v.heard ? p::Receive : p::Rule, p::Text);
+    const int nameX = tagEnd + 5;
+    lib::StaticString<Channel::NameBytes + 1> name;
+    if (v.vfo) {
+        name << "VFO";
+    } else if (v.name.empty()) {
+        name << "CH " << v.position;
+    } else {
+        name << v.name;
+    }
+    // A long name keeps its room: the slot goes first, then the frequency.
+    lib::StaticString<16> where;
+    int whereX = d.width() - 4;
+    for (int detail = 2; detail >= 0; --detail) {
+        where.clear();
+        if (v.refused) {
+            where << "NO RX";
+        } else if (detail > 0) {
+            if (v.slot != 0 && detail > 1) {
+                where << "TS" << v.slot << ' ';
+            }
+            where << mhz(v.hz).view();
+        }
+        whereX = d.width() - 4 - textWidth(Small, where.view());
+        if (v.refused || textWidth(Body, name.view()) <= whereX - 6 - nameX) {
+            break;
+        }
+    }
+    band(d, InfoY, h,
+        {{nameX, InfoY + 4, cut(name.view(), (whereX - 6 - nameX) / Body.width), &Body, v.heard ? p::Text : p::Dim},
+            {whereX, InfoY + 6, where.view(), &Small, v.refused ? p::Warn : p::Dim}},
+        p::Ground, tagEnd);
 }
 
 void StandbyScreen::draw(Display &d, const ChannelSelector &sel, const StandbyState &s)
@@ -453,8 +520,48 @@ void StandbyScreen::draw(Display &d, const ChannelSelector &sel, const StandbySt
             break;
         }
     }
-    band(d, LabelY, NameY - LabelY, {{4, LabelY + 4, cut(top.view(), (RightX - 8) / Small.width), &Small, p::Dim}},
-        p::Ground, 0, RightX);
+    // With dual watch the main side's letter leads, lit while it is heard
+    // or transmits; the bottom row shows the other side, so the top line
+    // says what it would: RX ONLY, or, unless the middle row shows it,
+    // where a roaming channel works through.
+    int topX = 4;
+    int topFrom = 0;
+    bool warn = false;
+    const bool middleShowsRoaming = s.layout.middle == Layout::Middle::Frequency ||
+        s.layout.middle == Layout::Middle::Count ||
+        (s.layout.middle == Layout::Middle::Talkgroup && !hasTalkgroup(sel, s));
+    if (s.watch.on && s.entry.empty() && c && c->receiveOnly) {
+        top.clear();
+        top << "RX ONLY";
+    } else if (s.watch.on && s.entry.empty() && c && s.roaming && !middleShowsRoaming) {
+        top.clear();
+        if (s.roamSearching) {
+            top << "Searching";
+        } else if (s.roamNotHeard) {
+            top << "Not heard";
+            warn = true;
+        } else if (s.roamPosition > 0) {
+            top << "via " << (s.roamSite.empty() ? "repeater " : "") << s.roamPosition;
+            if (!s.roamSite.empty()) {
+                top << ' ' << s.roamSite;
+            }
+        } else {
+            top << "Own repeater";
+        }
+    }
+    if (s.watch.on) {
+        fillArea(d, 0, LabelY, 4, NameY - LabelY, p::Ground);
+        const bool heard = s.receiving && !s.watch.heard;
+        topFrom = sideTag(d, Small, 4, LabelY, NameY - LabelY, LabelY + 2, Small.height + 4, s.watch.mainSide,
+            s.transmitting ? p::Transmit
+                : heard    ? p::Receive
+                           : p::Rule,
+            p::Text);
+        topX = topFrom + 4;
+    }
+    band(d, LabelY, NameY - LabelY,
+        {{topX, LabelY + 4, cut(top.view(), (RightX - 4 - topX) / Small.width), &Small, warn ? p::Warn : p::Dim}},
+        p::Ground, topFrom, RightX);
     drawClock(d, s);
 
     // The large name; a long one takes the smaller font.
@@ -499,7 +606,8 @@ void StandbyScreen::draw(Display &d, const ChannelSelector &sel, const StandbySt
         p::Ground, 0, RightX);
     drawBeside(d, s);
     // The rule above the bottom row only while that row shows something.
-    const bool bottom = s.layout.bottom != Layout::Bottom::None || !bottomText(sel, s, 1).view().empty();
+    const bool bottom =
+        s.watch.on || s.layout.bottom != Layout::Bottom::None || !bottomText(sel, s, 1).view().empty();
     d.fillRect(0, InfoY - 1, w, 1, bottom ? p::Rule : p::Ground);
 
     drawBottom(d, sel, s);

@@ -411,8 +411,18 @@ enum class View : std::uint8_t
     Message,
 };
 
-// The radio's working channel, from the codeplug; nullptr without one.
+// The radio's working channel, from the codeplug, the main side's;
+// nullptr without one.
 ChannelSelector *channels = nullptr;
+// The other side's channel, which dual watch also listens to; nullptr
+// without one. The two swap when the other side becomes the main one.
+ChannelSelector *otherSide = nullptr;
+// Dual watch: the codeplug's choice at start, then the menu's.
+bool dualWatch = false;
+// The speaker is open for the other side.
+bool heardOtherSide = false;
+// The radio does not receive the other side's channel.
+bool otherSideRefused = false;
 StandbyScreen standby;
 ListPicker zonePicker;
 menu::Navigator menuNav;
@@ -464,6 +474,8 @@ struct HeardCall
     bool shown = false;
     bool active = false;
     bool group = false;
+    // Heard on the dual watch's other side.
+    bool otherSide = false;
     std::uint32_t source = 0;
     std::uint32_t destination = 0;
     // The caller's callsign (or contact name) and the user's name.
@@ -474,7 +486,9 @@ struct HeardCall
     os::Ticks ended = 0;
 };
 HeardCall heard;
-char callChannel[Channel::NameBytes + 1] = {};
+// The call's channel for the call screen, its side's letter first under
+// dual watch.
+lib::StaticString<Channel::NameBytes + 4> callChannel;
 // The last call heard, for the home screen: the caller's name (empty when
 // not known), ID, and when the call ended (0 for none).
 char lastCaller[CodeplugSource::ContactNameBytes + 1] = {};
@@ -628,6 +642,9 @@ void fillRoamStatus(ListPicker &list)
 services::KeyFunction sideShort[CodeplugSettings::SideKeys] = {};
 services::KeyFunction sideLong[CodeplugSettings::SideKeys] = {};
 bool sideLongDone[CodeplugSettings::SideKeys] = {};
+// A side key's press was taken: the key lock lets every release through,
+// and only the release of a press taken acts.
+bool sidePressed[CodeplugSettings::SideKeys] = {};
 constexpr os::Ticks CallHoldMs = 5000;
 // How long the home screen shows a signal's level after it was last read.
 constexpr os::Ticks SignalHoldMs = 2000;
@@ -848,10 +865,17 @@ void uiMain(void *)
     // The codeplug: settings, and the channel the radio starts on.
     if (codeplug != nullptr) {
         static ChannelSelector selector(*codeplug);
+        static ChannelSelector other(*codeplug, ChannelSelector::Role::Other);
         selector.setAdjust(takeKeptChannel);
         selector.load();
+        other.setAdjust(takeKeptChannel);
+        other.load();
+        if (other.current()) {
+            otherSide = &other;
+        }
         if (selector.current()) {
             channels = &selector;
+            dualWatch = selector.settings().dualWatch;
             keyLock.setSettings(selector.settings().keyLock);
             backlightLevel = selector.settings().backlightLevel;
             d.setBacklight(backlightLevel);
@@ -873,7 +897,8 @@ void uiMain(void *)
             std::copy(std::begin(selector.settings().sideShort), std::end(selector.settings().sideShort), sideShort);
             std::copy(std::begin(selector.settings().sideLong), std::end(selector.settings().sideLong), sideLong);
             log::info("ui") << "codeplug: zone " << selector.zone() << " \"" << selector.zoneName() << "\", "
-                            << selector.zoneSize() << " channels" << (selector.vfoMode() ? ", VFO" : "");
+                            << selector.zoneSize() << " channels" << (selector.vfoMode() ? ", VFO" : "") << ", side "
+                            << (selector.sideB() ? 'B' : 'A') << (dualWatch ? ", dual watch" : "");
             logLockSettings();
         } else {
             log::warning("ui") << "codeplug: no channel to start on";
@@ -904,23 +929,39 @@ void uiMain(void *)
     // only changing its settings: the radio task then starts it on its own
     // repeater.
     bool channelChosen = false;
+    // The sides swapped since then, and no channel was chosen after.
+    bool sidesSwapped = false;
     auto sendChannel = [&] {
         if (!pacer.takeChannel()) {
             return;
         }
         const bool chosen = channelChosen;
+        const bool swapped = sidesSwapped;
         channelChosen = false;
+        sidesSwapped = false;
         if (channels == nullptr || !channels->current()) {
             return;
         }
-        const Channel &c = *channels->current();
+        // Each side's receive group list, set before the channels.
         static std::uint32_t groups[CodeplugSource::MaxReceiveGroups];
-        std::size_t n = 0;
-        if (c.digital() && c.dmr.groupList != services::dmr::ChannelSettings::NoGroupList && codeplug != nullptr) {
-            n = codeplug->receiveGroups(c.dmr.groupList, groups);
+        auto setGroups = [&](const Channel &c, bool other) {
+            std::size_t n = 0;
+            if (c.digital() && c.dmr.groupList != services::dmr::ChannelSettings::NoGroupList && codeplug != nullptr) {
+                n = codeplug->receiveGroups(c.dmr.groupList, groups);
+            }
+            radio::setReceiveGroups(std::span(groups, n), other);
+        };
+        const Channel &c = *channels->current();
+        setGroups(c, false);
+        radio::UseChannel u{c, channels->squelch(), chosen};
+        u.swapped = swapped;
+        if (dualWatch && otherSide != nullptr && otherSide->current()) {
+            setGroups(*otherSide->current(), true);
+            u.dualWatch = true;
+            u.watch = *otherSide->current();
+            u.watchSquelch = otherSide->squelch();
         }
-        radio::setReceiveGroups(std::span(groups, n));
-        radio::useChannel(radio::UseChannel{c, channels->squelch(), chosen});
+        radio::useChannel(u);
     };
     // Every other message for the radio task goes after the channel it is
     // meant for.
@@ -1005,7 +1046,8 @@ void uiMain(void *)
         // The signal: a quiet roaming repeater's last level while it is
         // current, else the level heard in the last moments.
         if (homeLayout.showsSignal()) {
-            const bool quietRepeater = s.roaming && !receiving && roam.site >= 0;
+            // The other side heard leaves the main side's repeater quiet.
+            const bool quietRepeater = s.roaming && !(receiving && !heardOtherSide) && roam.site >= 0;
             if (quietRepeater) {
                 radio::roamingView(roamView);
             }
@@ -1041,6 +1083,23 @@ void uiMain(void *)
             r.latitudeE5 = gpsState.fix.latitudeE7 / 100;
             r.longitudeE5 = gpsState.fix.longitudeE7 / 100;
         }
+        if (dualWatch && otherSide != nullptr && otherSide->current()) {
+            const Channel &o = *otherSide->current();
+            WatchView &w = s.watch;
+            w.on = true;
+            w.mainSide = channels->sideB() ? 'B' : 'A';
+            w.otherSide = otherSide->sideB() ? 'B' : 'A';
+            w.vfo = otherSide->vfoMode();
+            w.name = o.name;
+            w.position = otherSide->position();
+            w.refused = otherSideRefused;
+            // A roaming channel there listens through the repeater the
+            // main side roams on.
+            const bool through = s.roaming && o.digital() && o.roaming && roam.site >= 0 && roam.receiveHz != 0;
+            w.hz = through ? roam.receiveHz : o.receiveHz;
+            w.slot = o.digital() && (through || o.receiveHz != o.transmitHz) ? o.dmr.slot : 0;
+            w.heard = receiving && heardOtherSide;
+        }
         return s;
     };
     // The home screen is up, not the call screen.
@@ -1055,15 +1114,20 @@ void uiMain(void *)
         c.targetName = heard.target;
         c.targetId = heard.destination;
         c.callerHeadline = heard.caller;
-        const std::optional<Channel> ch = channels != nullptr ? channels->current() : std::nullopt;
+        // The side the call is heard on, with its letter under dual watch.
+        const ChannelSelector *side = heard.otherSide && otherSide != nullptr ? otherSide : channels;
+        const std::optional<Channel> ch = side != nullptr ? side->current() : std::nullopt;
         if (ch && ch->receiveHz != ch->transmitHz) {
             c.slot = ch->dmr.slot;
         }
-        callChannel[0] = '\0';
-        if (ch) {
-            copyName(callChannel, ch->name);
+        callChannel.clear();
+        if (dualWatch && side != nullptr) {
+            callChannel << (side->sideB() ? 'B' : 'A') << "  ";
         }
-        c.channel = callChannel;
+        if (ch) {
+            callChannel << std::string_view(ch->name);
+        }
+        c.channel = callChannel.view();
         c.seconds = static_cast<std::uint32_t>(((heard.active ? os::nowMs() : heard.ended) - heard.started) / 1000);
         return c;
     };
@@ -1081,6 +1145,8 @@ void uiMain(void *)
             s.squelchMode = channels->current()->squelchMode;
             s.power = channels->current()->power;
         }
+        s.dualWatch = dualWatch;
+        s.sideB = channels->sideB();
         s.roaming = autoRoaming;
         s.roamZone = roamingZone;
         s.backlight = static_cast<std::uint8_t>(backlightLevel);
@@ -1245,11 +1311,9 @@ void uiMain(void *)
         view = v;
         redrawView();
     };
-    // The next screen in Exit-held order: standby, log, key test.
+    // The screen Exit held goes to: standby, or from the log the key test.
+    // The log opens from the menu.
     auto nextView = [&] {
-        if (view == View::Standby || view == View::Gps) {
-            return View::Log;
-        }
         if (view == View::Log && HasKeyTest) {
             return View::KeyTest;
         }
@@ -1270,6 +1334,8 @@ void uiMain(void *)
             return;
         }
         CodeplugSettings s = channels->settings();
+        s.sideBMain = channels->sideB();
+        s.dualWatch = dualWatch;
         s.keyLock = keyLock.settings();
         s.batterySave = batterySave;
         s.backlightS = backlightS;
@@ -1303,12 +1369,14 @@ void uiMain(void *)
     // The channel in use to the radio task. @p chosen: the user chose it, so
     // the zone and the channel's place in it are kept; false when only its
     // settings changed.
-    auto useChannel = [&](bool chosen = true) {
+    // @p keepHeard: the call shown goes on, as on a swap of the sides.
+    auto useChannel = [&](bool chosen = true, bool keepHeard = false) {
         if (channels == nullptr || !channels->current()) {
             return;
         }
-        heard.shown = false;
+        heard.shown = heard.shown && keepHeard;
         channelChosen = channelChosen || chosen;
+        sidesSwapped = sidesSwapped && !chosen;
         pacer.want(UiPacer::Channel, os::nowMs());
         if (view == View::Standby) {
             redrawView();
@@ -1326,6 +1394,54 @@ void uiMain(void *)
                         << channels->zoneName() << "), channel " << channels->position() << " of "
                         << channels->zoneSize() << ": " << (c ? c->name : "-") << ", " << (c ? c->receiveHz / 1000 : 0)
                         << " kHz" << (c && c->roaming ? ", roaming" : "");
+    };
+    // Dual watch on or off: the other side is sent with the channel, kept
+    // in the codeplug.
+    auto setDualWatch = [&](bool on) {
+        dualWatch = on;
+        log::info("ui") << "dual watch " << (on ? "on" : "off");
+        keepSettings();
+        useChannel(false);
+    };
+    // The other side becomes the main one: PTT, the knob, the zone list
+    // and the menu's channel settings work on it from now on. Kept in the
+    // codeplug. A notice tells of it unless the menu set it (@p tell).
+    auto swapSides = [&](bool tell) {
+        if (otherSide == nullptr || !otherSide->current()) {
+            notice("No other side");
+            return;
+        }
+        // It would end the transmission on the side it is on.
+        if (transmitting) {
+            notice("Not during TX");
+            return;
+        }
+        // One copy of the settings stays current: the main side's.
+        otherSide->takeSettings(channels->settings());
+        std::swap(channels, otherSide);
+        entryLength = 0;
+        // What was heard on one side is heard on the other one now.
+        heard.otherSide = !heard.otherSide;
+        heardOtherSide = receiving && !heardOtherSide;
+        logPlace(true);
+        log::info("ui") << "main side " << (channels->sideB() ? 'B' : 'A');
+        keepSettings();
+        useChannel(false, true);
+        // Swapped twice before the radio task took it, nothing swapped.
+        sidesSwapped = !sidesSwapped;
+        if (tell) {
+            notice(channels->sideB() ? "Main side: B" : "Main side: A");
+        }
+    };
+    // A swap from a side key or the console: on the home screen only, as
+    // other screens show the main side's settings, or a list of its zones
+    // and channels.
+    auto swapByKey = [&] {
+        if (view == View::Standby) {
+            swapSides(true);
+        } else {
+            notice("Home screen only");
+        }
     };
     // The channel, or in the VFO its frequency, @p moved steps on, as the
     // channel knob turns it.
@@ -1371,16 +1487,34 @@ void uiMain(void *)
             log::info("ui") << "squelch " << s.squelch;
             channel = true;
         }
+        // The other side on the same channel takes the same values.
+        ChannelSelector *same = otherSide != nullptr && otherSide->current() &&
+                channels->channelIndex() != CodeplugSource::NoChannel &&
+                otherSide->channelIndex() == channels->channelIndex()
+            ? otherSide
+            : nullptr;
         if (s.squelchMode != was.squelchMode) {
             channels->setSquelchMode(s.squelchMode);
+            if (same != nullptr) {
+                same->setSquelchMode(s.squelchMode);
+            }
             log::info("ui") << "squelch type "
                             << menu::valueText(menu::Item::SquelchMode, menu::choiceOf(menu::Item::SquelchMode, s)).view();
             channel = true;
         }
         if (s.power != was.power) {
             channels->setPower(s.power);
+            if (same != nullptr) {
+                same->setPower(s.power);
+            }
             log::info("ui") << "power " << static_cast<int>(s.power);
             channel = true;
+        }
+        if (s.dualWatch != was.dualWatch) {
+            setDualWatch(s.dualWatch);
+        }
+        if (s.sideB != was.sideB) {
+            swapSides(false);
         }
         if (s.roaming != was.roaming) {
             autoRoaming = s.roaming;
@@ -1552,6 +1686,11 @@ void uiMain(void *)
     };
     // A key on the standby screen or the zone list, after the lock let it
     // through.
+    // P2 held swaps the sides; its press opens the channel settings on the
+    // release before that. Only a press taken on the home screen or a list
+    // counts: the key lock lets every release through.
+    bool front2Pressed = false;
+    bool front2Held = false;
     auto channelKey = [&](Key key, KeyDebouncer::EventType type) {
         using Type = KeyDebouncer::EventType;
         const bool press = type == Type::Press;
@@ -1637,9 +1776,20 @@ void uiMain(void *)
             entryLength = 0;
             openZonePicker();
         } else if (press && key == Key::Front2) {
+            front2Pressed = true;
+            front2Held = false;
+        } else if (key == Key::Front2 && type == Type::LongPress && front2Pressed) {
             entryLength = 0;
-            menuNav.open(menu::Group::Channel, true);
-            show(View::Menu);
+            front2Held = true;
+            swapByKey();
+        } else if (key == Key::Front2 && type == Type::Release) {
+            if (front2Pressed && !front2Held) {
+                entryLength = 0;
+                menuNav.open(menu::Group::Channel, true);
+                show(View::Menu);
+            }
+            front2Pressed = false;
+            front2Held = false;
         }
     };
     // A side key's function: on the press when it has no long-press
@@ -1649,16 +1799,22 @@ void uiMain(void *)
         const std::size_t k = static_cast<std::size_t>(key) - static_cast<std::size_t>(Key::Side1);
         services::KeyFunction f = services::KeyFunction::None;
         if (type == Type::Press) {
+            sidePressed[k] = true;
             sideLongDone[k] = false;
             f = sideLong[k] == services::KeyFunction::None ? sideShort[k] : services::KeyFunction::None;
-        } else if (type == Type::LongPress) {
+        } else if (type == Type::LongPress && sidePressed[k]) {
             sideLongDone[k] = true;
             f = sideLong[k];
-        } else if (type == Type::Release && sideLong[k] != services::KeyFunction::None && !sideLongDone[k]) {
-            f = sideShort[k];
+        } else if (type == Type::Release) {
+            if (sidePressed[k] && sideLong[k] != services::KeyFunction::None && !sideLongDone[k]) {
+                f = sideShort[k];
+            }
+            sidePressed[k] = false;
         }
         if (f == services::KeyFunction::Roam) {
             toRadio(radio::RoamNow{});
+        } else if (f == services::KeyFunction::SwapSides) {
+            swapByKey();
         }
     };
     auto onLockVerdict = [&](Verdict v) {
@@ -1778,6 +1934,13 @@ void uiMain(void *)
                            [&](const KeyEvent &e) {
                                using Type = KeyDebouncer::EventType;
                                useLight(d);
+                               // A press forgets the one before: only one that reaches
+                               // its key's handler below counts for the release.
+                               if (e.type == Type::Press && e.key == Key::Front2) {
+                                   front2Pressed = false;
+                               } else if (e.type == Type::Press && e.key >= Key::Side1 && e.key <= Key::Side3) {
+                                   sidePressed[static_cast<std::size_t>(e.key) - static_cast<std::size_t>(Key::Side1)] = false;
+                               }
                                // Until the radio's chips are up, at start-up or while one
                                // restarts, every key is refused: nothing may reach them
                                // half set up. A PTT release still goes through.
@@ -1836,6 +1999,14 @@ void uiMain(void *)
                            },
                            [&](const Transmitting &t) {
                                transmitting = t.on;
+                               // PTT transmits on the main side: a call on
+                               // the other side is no longer shown.
+                               if (t.on && heard.shown && heard.otherSide) {
+                                   heard.shown = false;
+                                   if (view == View::Standby) {
+                                       redrawView();
+                                   }
+                               }
                                useLight(d);
                                if (view == View::Log) {
                                    drawHeader(d);
@@ -1844,13 +2015,20 @@ void uiMain(void *)
                            },
                            [&](const Receiving &r) {
                                receiving = r.on;
+                               heardOtherSide = r.on && r.otherSide;
                                useLight(d);
                                refreshLockMark();
+                               // With dual watch, the side heard is marked on the
+                               // home screen.
+                               if (dualWatch && homeShown() && !noticeShown) {
+                                   redrawView();
+                               }
                            },
                            [&](const DmrCall &c) {
                                if (c.active) {
                                    heard.shown = true;
                                    heard.active = true;
+                                   heard.otherSide = c.otherSide;
                                    heard.group = c.group;
                                    heard.source = c.source;
                                    heard.destination = c.destination;
@@ -1913,6 +2091,22 @@ void uiMain(void *)
                                autoRoaming = r.on;
                                toRadio(radio::RoamAutomatic{autoRoaming});
                                keepSettings();
+                           },
+                           [&](const SetDualWatch &w) {
+                               if (channels != nullptr) {
+                                   setDualWatch(w.on);
+                               }
+                           },
+                           [&](const SwapSides &) {
+                               if (channels != nullptr) {
+                                   swapByKey();
+                               }
+                           },
+                           [&](const WatchRefused &r) {
+                               otherSideRefused = r.on;
+                               if (dualWatch && homeShown() && !noticeShown) {
+                                   redrawView();
+                               }
                            },
                            [&](const KeyLockSettings &s) {
                                keyLock.setSettings(s.settings);
