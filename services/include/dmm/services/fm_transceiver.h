@@ -42,11 +42,13 @@ struct FmReceiveStatus
 /// - present(): the chip answers.
 /// - start(): resets and sets the chip up: idle, microphone muted, every RF
 ///   switch off. False when the chip does not answer.
-/// - receive(channel, squelchLevel): tunes to the channel's receive
-///   frequency and receives, squelch level 1..5, listening for the
+/// - receive(channel, squelchLevel, logged = true): tunes to the channel's
+///   receive frequency and receives, squelch level 1..5, listening for the
 ///   channel's receive tone; a digital channel passes its signal on to the
 ///   baseband. Returns nullptr, or why it did not; then the receiver is
-///   left idle, as after idle(), with nothing received.
+///   left idle, as after idle(), with nothing received. With @p logged
+///   false (a set-up made again in turn, as for dual watch) its log line
+///   is left out.
 /// - transmit(channel, level): transmits on the channel's transmit
 ///   frequency and tone at the power level; the microphone is unmuted.
 ///   Returns nullptr, or why it did not transmit (then nothing was

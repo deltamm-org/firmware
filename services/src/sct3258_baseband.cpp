@@ -378,7 +378,8 @@ bool Sct3258Baseband::setDigital(
             const std::uint8_t speaker[] = {Sct3258::DigitalSpeakerGain, (*trims->speakerGain)[0], (*trims->speakerGain)[1]};
             if (m_chip.control(speaker) != 0) {
                 warn("digital speaker gain not taken");
-            } else if (fromAnalog) {
+            } else if (trims->speakerGain != m_speakerGainLogged) {
+                m_speakerGainLogged = trims->speakerGain;
                 logSpeakerGain(*trims->speakerGain);
             }
         }

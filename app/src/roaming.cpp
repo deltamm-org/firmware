@@ -9,6 +9,7 @@
 
 #include "dmm/lib/format.h"
 #include "dmm/os/os.h"
+#include "dmm/services/dual_watch.h"
 #include "dmm/services/log.h"
 #include "dmm/services/roaming.h"
 
@@ -53,6 +54,10 @@ roaming::Listening listener;
 // A search runs; tuned off the repeater in use (a search or a check).
 bool searching = false;
 bool away = false;
+// The receiver is on the dual watch's other side: roaming hears nothing.
+// Since when.
+bool otherSide = false;
+std::uint32_t otherSinceMs = 0;
 // The screen shows that no repeater answered.
 bool shownNotHeard = false;
 // The state last logged, and of which repeater.
@@ -618,7 +623,7 @@ bool newZoneWaiting()
     return waiting;
 }
 
-void useChannel(const services::Channel &c, bool chosen)
+void useChannel(const services::Channel &c, bool chosen, bool swapped)
 {
     takeNewZone();
     roamingChannel = c.roams() && sitesKnown() > 0;
@@ -626,7 +631,7 @@ void useChannel(const services::Channel &c, bool chosen)
     ownRepeater = {c.receiveHz, c.transmitHz, c.dmr.colourCode};
     const int ownPosition = roaming::ownSite(std::span<const services::RoamingSite>(sites, siteCount), ownRepeater);
     const int was = site;
-    site = channelStart.use(ownRepeater, roamingChannel, chosen, ownPosition, site);
+    site = channelStart.use(ownRepeater, roamingChannel, chosen, ownPosition, site, swapped);
     heardList.keep(site);
     sitesLock.unlock();
     activity.clear();
@@ -643,30 +648,73 @@ void show(bool searchShown)
     showRoaming(searchShown);
 }
 
+void watchingOther(bool other)
+{
+    const std::uint32_t now = os::nowMs();
+    // Time away within a battery save cycle with a look at each side is
+    // taken as a sleep is: a transmission of the repeater in use lasts
+    // longer and is still heard after it. A longer stay may have missed
+    // one; that time is not silence of the repeater in use.
+    const bool awayLong = now - otherSinceMs > services::DualWatch::CycleAwayMs;
+    if (other && !otherSide) {
+        otherSinceMs = now;
+        sitesLock.lock();
+        heardList.pause();
+        sitesLock.unlock();
+    } else if (!other && otherSide && awayLong && roamingChannel) {
+        if (site >= 0) {
+            sitesLock.lock();
+            heardList.deaf(static_cast<std::uint8_t>(site), now - otherSinceMs, now);
+            sitesLock.unlock();
+        }
+        activity.back(now);
+    }
+    otherSide = other;
+}
+
+void retune()
+{
+    if (roamingChannel) {
+        tuneTo(site);
+    }
+}
+
+std::optional<Through> through(const services::Channel &c)
+{
+    if (!roamingChannel || site < 0 || !c.digital() || !c.roaming) {
+        return std::nullopt;
+    }
+    const services::RoamingSite s = siteAt(site);
+    if (s.receiveHz == 0) {
+        return std::nullopt;
+    }
+    return Through{s.receiveHz, s.transmitHz, s.colourCode.value_or(c.dmr.colourCode)};
+}
+
 void slotTiming()
 {
-    if (roamingChannel && !away) {
+    if (roamingChannel && !away && !otherSide) {
         activity.heard(false, os::nowMs());
     }
 }
 
 void callHeard()
 {
-    if (roamingChannel && !away) {
+    if (roamingChannel && !away && !otherSide) {
         activity.callHeard(os::nowMs());
     }
 }
 
 void otherCall()
 {
-    if (roamingChannel && !away) {
+    if (roamingChannel && !away && !otherSide) {
         activity.otherCall(os::nowMs());
     }
 }
 
 void level(int dbm)
 {
-    if (roamingChannel && !away && site >= 0) {
+    if (roamingChannel && !away && !otherSide && site >= 0) {
         // A reading of the repeater in use begins; its bursts make it.
         const int floorDbm = floorAt(site); // takes sitesLock itself
         sitesLock.lock();
@@ -677,7 +725,7 @@ void level(int dbm)
 
 void burst(std::uint8_t colourCode, bool call, int dbm)
 {
-    if (!roamingChannel || away) {
+    if (!roamingChannel || away || otherSide) {
         return;
     }
     const std::uint32_t now = os::nowMs();
@@ -697,7 +745,7 @@ void burst(std::uint8_t colourCode, bool call, int dbm)
 void quiet(int dbm)
 {
     const std::uint32_t now = os::nowMs();
-    if (roamingChannel && !away && site >= 0 && activity.silent(now)) {
+    if (roamingChannel && !away && !otherSide && site >= 0 && activity.silent(now)) {
         sitesLock.lock();
         heardList.quiet(dbm, now);
         sitesLock.unlock();
@@ -763,12 +811,43 @@ void setup(const services::RoamingSettings &settings)
 
 void logStatus()
 {
+    // The repeater in use's own frequency and colour code: the receiver may
+    // be on dual watch's other side.
+    std::uint32_t hz = ownRepeater.receiveHz;
+    std::uint8_t colourCode = ownRepeater.colourCode;
+    if (site >= 0) {
+        const services::RoamingSite s = siteAt(site);
+        hz = s.receiveHz;
+        colourCode = colourCodeOf(s);
+    }
     log::info("roam") << (roamingChannel ? "roaming channel" : "not a roaming channel")
-                      << ", " << sitesKnown() << " repeaters, in use: " << site + 1 << " ("
-                      << mhz(tunedHz()).view() << " MHz, colour code " << tunedColourCode()
-                      << "), automatic " << (automatic ? "on" : "off");
+                      << ", " << sitesKnown() << " repeaters, in use: " << site + 1 << " (" << mhz(hz).view()
+                      << " MHz, colour code " << colourCode << "), automatic " << (automatic ? "on" : "off");
     logState(healthNow());
     logHeardList();
+}
+
+bool readingStarting(std::uint32_t firstMs)
+{
+    if (!roamingChannel || away || otherSide) {
+        return false;
+    }
+    sitesLock.lock();
+    const bool starting = heardList.readingStarting(os::nowMs(), firstMs);
+    sitesLock.unlock();
+    return starting;
+}
+
+bool noiseDue()
+{
+    const std::uint32_t now = os::nowMs();
+    if (!roamingChannel || away || otherSide || site < 0 || !activity.silent(now)) {
+        return false;
+    }
+    sitesLock.lock();
+    const bool due = heardList.noiseDue(now);
+    sitesLock.unlock();
+    return due;
 }
 
 bool inBurst()

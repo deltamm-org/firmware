@@ -9,6 +9,8 @@
 
 #include "dmm/services/codeplug.h"
 
+#include <optional>
+
 namespace dmm::app::radio::roam {
 
 enum class SearchCause : std::uint8_t
@@ -31,10 +33,42 @@ bool newZoneWaiting();
 /// A channel is set; @p chosen: the user chose it, not only changed its
 /// settings. A chosen channel starts on its own repeater, unless a roaming
 /// channel names the same repeater as the roaming channel set before it:
-/// then the repeater in use stays. Settings changes keep it too.
-void useChannel(const services::Channel &c, bool chosen);
+/// then the repeater in use stays. Settings changes keep it too, and so
+/// does a roaming channel that was the dual watch's other side and is the
+/// main side now (@p swapped) after another roaming channel.
+void useChannel(const services::Channel &c, bool chosen, bool swapped = false);
 /// Shows the repeater in use, or that a search runs.
 void show(bool searching);
+
+/// The receiver is on the dual watch's other side (true), or back on the
+/// main side, where roaming works: meanwhile roaming hears nothing, and
+/// an open reading of the repeater in use pauses as for a check. Back from
+/// a stay longer than a battery save cycle with a look at each side, the
+/// time away does not count as silence of the repeater in use.
+void watchingOther(bool other);
+/// A reading of the repeater in use began less than @p firstMs ago and
+/// has too few bursts yet: dual watch keeps the receiver on the main side
+/// for them.
+bool readingStarting(std::uint32_t firstMs);
+/// A noise reading of the repeater in use's channel is due: roaming takes
+/// one while it is quiet, every so often.
+bool noiseDue();
+/// Back on the main side: the radio works through the repeater in use
+/// again, as set before; the receiver follows at the next receive.
+void retune();
+/// What a roaming channel listens on away from the main side.
+struct Through
+{
+    std::uint32_t receiveHz;
+    std::uint32_t transmitHz;
+    std::uint8_t colourCode;
+};
+/// Where roaming channel @p c, on the dual watch's other side, listens:
+/// through the main side's repeater in use, on the repeater's colour code
+/// or @p c's own where the repeater leaves it to the channel. Nothing
+/// when @p c does not roam, or the main side does not roam or has no
+/// repeater in use: @p c's own frequencies then.
+std::optional<Through> through(const services::Channel &c);
 
 /// What the radio hears on the frequency it is tuned to: DMR slot timing;
 /// its level, once the timing is verified; a burst with @p colourCode, of a
