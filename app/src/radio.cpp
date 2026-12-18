@@ -250,6 +250,17 @@ void unkeyTransmitter()
     audio::setTransmitting(false);
 }
 
+// The baseband modulates every DMR transmission (a call, a wake-up) and FM
+// audio on its own microphone route. Not running (its start failed or it
+// is switched off), the transmitter would send a bare carrier: it is not
+// keyed.
+bool basebandRunning()
+{
+    bool running = false;
+    withBaseband([&running](auto &b) { running = b.running(); });
+    return running;
+}
+
 void setSpeaker(bool open)
 {
     if (open == speakerOpen) {
@@ -1038,6 +1049,10 @@ CallStart startDigitalTransmit(services::FmChannel channel)
         logDmrRefused("no baseband", "No DMR");
         return CallStart::Refused;
     }
+    if (!basebandRunning()) {
+        logDmrRefused(BasebandNotRunning, "No DMR");
+        return CallStart::Refused;
+    }
     if (!transmitAllowed(channel.transmitHz)) {
         logDmrRefused("outside the radio's transmit bands", "TX not allowed");
         return CallStart::Refused;
@@ -1256,9 +1271,9 @@ bool onAirHere(os::Ticks carrierMs)
     return carrierHeard && awaitDmrEvent(services::dmr::Event::Kind::SlotFound, FindSyncMs);
 }
 
-[[gnu::noinline, gnu::cold]] void logWakeNotSent()
+[[gnu::noinline, gnu::cold]] void logWakeNotSent(const char *why)
 {
-    log::info("dmr") << "repeater wake-up not sent: its frequency is not received";
+    log::info("dmr") << "repeater wake-up not sent: " << why;
 }
 
 // Each try keys the transmitter for one wake-up block, the carrier on
@@ -1270,8 +1285,16 @@ Wake wakeRepeater(int tries, const char *&problem)
     problem = nullptr;
     // A repeater whose answer cannot be received is not keyed.
     if (receiveRefusal != nullptr) {
-        logWakeNotSent();
+        logWakeNotSent("its frequency is not received");
         return Wake::NoAnswer;
+    }
+    // The callers check first; this is the last guard before a key-up. Only
+    // the radio task starts or stops the baseband, so it does not change
+    // during the tries.
+    if (!basebandRunning()) {
+        problem = BasebandNotRunning;
+        logWakeNotSent(problem);
+        return Wake::Refused;
     }
     services::FmChannel wake = callChannel();
     wake.continuous = true;
@@ -1339,6 +1362,14 @@ void backHere()
 // one more try.
 void startRoamingCall()
 {
+    // Without a running baseband no repeater can be woken or heard, so a
+    // search would only tune through the zone: PTT is refused here as on
+    // any other DMR channel. A board with no baseband at all goes on to
+    // its own "no baseband" refusal.
+    if (HasBaseband && !basebandRunning()) {
+        logDmrRefused(BasebandNotRunning, "No DMR");
+        return;
+    }
     const bool known = roam::inUse() >= 0;
     if (known && startDigitalTransmit(callChannel()) != CallStart::NoRepeater) {
         return;
@@ -1354,6 +1385,17 @@ void startRoamingCall()
         roam::unanswered();
         ui::post(ui::Notice{"No repeater answered"});
     }
+}
+
+// Through the baseband only, its microphone is the sole audio: refused
+// while it is not running. Out of line, off startTransmit()'s frame.
+[[gnu::noinline]] bool fmRouteRefused()
+{
+    if (transmitAudio != FmTransmitAudio::Route::Baseband || basebandRunning()) {
+        return false;
+    }
+    refused("fm", HasBaseband ? BasebandNotRunning : "no baseband", "TX refused");
+    return true;
 }
 
 [[gnu::noinline, gnu::cold]] void logPttNotReceived()
@@ -1410,6 +1452,9 @@ void startTransmit()
     const logic::ChannelUse use{carrierGate.heard(), tone};
     if (!logic::transmitPermitted(transmitPermit, use)) {
         refused("fm", "the channel is busy", "Channel busy");
+        return;
+    }
+    if (fmRouteRefused()) {
         return;
     }
     setSpeaker(false);
