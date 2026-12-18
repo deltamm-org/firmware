@@ -279,4 +279,16 @@ TEST_CASE("a resting chip is woken before the next packet")
     CHECK(chip.packets[0] == std::vector<std::uint8_t>{0x00, 0x15, 0x14});
     CHECK(chip.packets[1] == std::vector<std::uint8_t>{0x00, 0x15, 0x00});
     CHECK(chip.packets[2] == std::vector<std::uint8_t>{0x00, 0x19, 0x01});
+
+    // Woken on its own: the next packet goes out alone.
+    chip.packets.clear();
+    REQUIRE(sct.wake());
+    CHECK(chip.packets.empty());
+    REQUIRE(sct.rest());
+    REQUIRE(sct.wake());
+    CHECK_FALSE(sct.resting());
+    CHECK(sct.control(carrier) == 0);
+    REQUIRE(chip.packets.size() == 3);
+    CHECK(chip.packets[1] == std::vector<std::uint8_t>{0x00, 0x15, 0x00});
+    CHECK(chip.packets[2] == std::vector<std::uint8_t>{0x00, 0x19, 0x01});
 }

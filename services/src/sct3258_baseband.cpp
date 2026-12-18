@@ -653,11 +653,17 @@ bool Sct3258Baseband::stopListening()
 
 bool Sct3258Baseband::rest()
 {
-    if (!m_info.running || !m_digitalSet) {
+    if (!m_info.running) {
         return false;
     }
-    m_rested = m_chip.rest();
-    return m_rested;
+    m_chip.rest();
+    m_rested = m_digitalSet;
+    return true;
+}
+
+bool Sct3258Baseband::wake()
+{
+    return m_info.running && m_chip.wake();
 }
 
 bool Sct3258Baseband::listenAgain()
