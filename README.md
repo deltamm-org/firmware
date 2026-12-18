@@ -47,6 +47,38 @@ be tested.
 on the radio. Pick zones from a list, step channels with the knob, or type
 a frequency on the keypad.
 
+**Dual watch.** With dual watch on (the codeplug's setting, or Menu >
+Channel > Dual watch), the one receiver listens to the other side as well
+as the main side, in turn: about 80 ms on each, longer on a side with a
+signal that may be for the radio. It stays on a side while its speaker is
+open or a DMR call for the radio goes on, and for 2.2 s after; a new
+carrier keeps it there for a while, and DMR traffic while its call is
+read, for up to 0.72 s of voice; a DMR call for others, another colour
+code, or a repeater sending only its idle fill sends it on, and a DMR
+carrier that goes on is read again every 2.2 s. A conversation keeps the
+receiver between its overs, and the other side goes unheard meanwhile: on
+DMR, after a call for the radio or its own transmission, while the
+repeater's hang time lasts; on FM, while the repeater's tail lasts after
+an over or the radio's own transmission (up to 10 s), and 2.2 s after. A
+second channel that receives as the main side does (on DMR the same
+repeater, colour code and slot) is heard alongside, with no switching.
+While dual watch switches, a side with its squelch off opens on a carrier,
+as at the lowest level. PTT always transmits on the main side, and a
+channel change there waits while the other side is heard, unless PTT comes
+first. With battery save, each cycle looks at both sides, then sleeps.
+Roaming goes on for the main side: it listens and moves while the receiver
+is there, and a roaming channel on the other side listens through the
+repeater in use. The home screen shows the main side's letter on the top
+line, and the other side in the bottom row in place of what the layout
+puts there; the letter of the side heard lights green, the main side's red
+while transmitting, and the top line says RX ONLY for a receive-only main
+channel, or, when the middle row does not show it, where a roaming one
+works through. On the home screen P2 held or a side key set to the main
+channel switch, or Menu > Channel > Main side, makes the other side the
+main one. While the receiver is on one side, a call that starts on the
+other is heard only once the receiver comes there, as with one channel and
+battery save.
+
 **Interface.** A home screen in rows that the menu sets (talkgroup or
 zone, the time, the channel or contact large, frequency or a signal
 meter, power with the voltage or volume, and details, the last caller or
@@ -58,9 +90,10 @@ covers the keypad, side keys and knob, with auto lock and forced lock.
 and DMR, or follows the codeplug's maximum volume. Microphone gain in dB
 for FM and for DMR, or the codeplug's levels. The speaker amplifier can
 stay on between sounds, so an earpiece does not pop. A faint hiss, and the
-buzz of DMR signals, are then heard between calls too, and battery save is
-audible: they come and go as the receiver sleeps. For a steady sound, turn
-battery save off.
+buzz of DMR signals, are then heard between calls too, and battery save
+and dual watch are audible: the sound comes and goes as the receiver
+sleeps, and its level changes from side to side. For a steady sound, turn
+both off.
 
 **Text input.** Text written on the keypad as on classic mobile phones,
 with predictive text in English and, when chosen at build time, Finnish:
@@ -102,7 +135,7 @@ flashes them.
 
 ## Roadmap
 
-1. Dual watch and scan
+1. Scan
 2. Calibration tool
 3. APRS, Bluetooth, recording, DTMF and selective calling
 4. Complete DMR: talkgroups and contacts picked on the radio, private
@@ -203,13 +236,13 @@ flashed back the same way at any time, `dmm-radio flash --wait 600
 | `0`-`9` | Type a frequency |
 | `#` | Switch between VFO and memory |
 | P1 | Zone list |
-| P2 | Channel settings (squelch, power) |
+| P2 | Channel settings (squelch, power); hold: swap the main side, A or B |
 | Menu | The menu |
 | Hold `*` | Lock keys; Menu then `*` unlocks |
-| Hold Exit | Cycle standby and log screens (and the key test in debug builds) |
+| Hold Exit | Back to standby; in the log, the key test in debug builds |
 
 The menu lists what is used while operating first: Channel (squelch,
-squelch type, power), Roaming (on or off, status, roaming zone), GPS
+squelch type, power, dual watch, main side), Roaming (on or off, status, roaming zone), GPS
 (on or off, status, satellite systems) and Display (brightness, light
 time, help text). Settings holds the setup in groups: Audio (volume
 range, speaker amplifier, DMR and FM microphone gain), Home screen (a
