@@ -17,9 +17,11 @@ public:
         m_mode = Mode::Idle;
         return true;
     }
-    const char *receive(const dmm::services::FmChannel &channel, int squelchLevel)
+    const char *receive(const dmm::services::FmChannel &channel, int squelchLevel, bool logged = true)
     {
-        dmm::services::log::info("sim") << "receive " << channel.receiveHz << " Hz, squelch " << squelchLevel;
+        if (logged) {
+            dmm::services::log::info("sim") << "receive " << channel.receiveHz << " Hz, squelch " << squelchLevel;
+        }
         m_mode = Mode::Receive;
         m_asleep = false;
         return nullptr;
