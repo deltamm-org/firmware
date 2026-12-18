@@ -57,13 +57,15 @@ struct Transmitting
 {
     bool on;
 };
-/// A DMR call is heard (active) or over: who is calling and whom.
+/// A DMR call is heard (active) or over: who is calling and whom, and
+/// whether on the dual watch's other side.
 struct DmrCall
 {
     bool active;
     bool group;
     std::uint32_t source;
     std::uint32_t destination;
+    bool otherSide = false;
 };
 /// Roaming on the current channel: a search under way, or the repeater in
 /// use (@c site -1: none yet) with its output frequency and colour code.
@@ -75,10 +77,12 @@ struct Roaming
     std::uint32_t receiveHz;
     std::uint8_t colourCode;
 };
-/// The squelch opened (true) or closed.
+/// The squelch opened (true) or closed, on the main side or the dual
+/// watch's other side.
 struct Receiving
 {
     bool on;
+    bool otherSide = false;
 };
 /// Shows the radio's main screen.
 struct ShowStandby

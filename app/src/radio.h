@@ -89,6 +89,10 @@ struct FmMicrophoneLevel
 struct BatterySaveStatus
 {
 };
+/// Logs dual watch's state: the sides, where the receiver is and why.
+struct DualWatchStatus
+{
+};
 /// Logs the FM receiver's state and signal strength.
 struct FmStatus
 {
@@ -157,13 +161,21 @@ struct DmrOwnId
     std::uint32_t id;
 };
 /// Works on @c channel from now on: receive, and transmit on PTT, with its
-/// frequencies, width, tone and power. @c squelch is 0..5.
+/// frequencies, width, tone and power. @c squelch is 0..5. This is the
+/// main side; with dual watch the receiver also watches @c watch, the
+/// other side, at @c watchSquelch, and never transmits there.
 struct UseChannel
 {
     services::Channel channel;
     std::uint8_t squelch;
     /// The user chose the channel; false when only its settings changed.
     bool chosen = true;
+    /// The dual watch's other side became the main side: a roaming channel
+    /// there goes on through the repeater in use.
+    bool swapped = false;
+    bool dualWatch = false;
+    services::Channel watch = {};
+    std::uint8_t watchSquelch = 0;
 };
 /// Looks for the best repeater of the roaming zone now.
 struct RoamNow
@@ -203,7 +215,7 @@ struct GpsPower
     bool on;
 };
 
-using Message = std::variant<Info, Restart, ChipTone, SpeakerVolume, ChipCommand, Microphone, FmReceive, FmIdle, FmSquelch, FmStatus, Nudge, PttFor, FmTransmitFrequency, FmTone, FmPower, FmTimeout, FmTransmitAudio, DmrReceive, DmrTarget, DmrOwnId, RoamNow, RoamingSetup, RoamStatus, RoamUse, RoamForget, RoamAutomatic, BatterySave, BatterySaveStatus, VoiceEnhancement, FmMicrophoneLevel, GpsPower>;
+using Message = std::variant<Info, Restart, ChipTone, SpeakerVolume, ChipCommand, Microphone, FmReceive, FmIdle, FmSquelch, FmStatus, Nudge, PttFor, FmTransmitFrequency, FmTone, FmPower, FmTimeout, FmTransmitAudio, DmrReceive, DmrTarget, DmrOwnId, RoamNow, RoamingSetup, RoamStatus, RoamUse, RoamForget, RoamAutomatic, BatterySave, BatterySaveStatus, DualWatchStatus, VoiceEnhancement, FmMicrophoneLevel, GpsPower>;
 
 /// Starts the radio task, which owns @p fm and @p baseband (nullptr on a
 /// board without one) and brings them up.
@@ -257,8 +269,9 @@ void setLevelLog(bool on);
 bool ready();
 
 /// The talkgroups heard besides the channel's own contact (the channel's
-/// receive group list); set before posting the channel.
-void setReceiveGroups(std::span<const std::uint32_t> ids);
+/// receive group list), of the main side or the dual watch's other side
+/// (@p otherSide); set before posting the channel.
+void setReceiveGroups(std::span<const std::uint32_t> ids, bool otherSide = false);
 
 /// The roaming zone's repeaters, which @p fill writes and counts; set before
 /// posting a roaming channel.

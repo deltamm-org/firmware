@@ -214,9 +214,10 @@ starts on its own repeater: the roaming zone's repeater with its
 frequencies and colour code, or its own frequencies when the zone has
 none such. Only a roaming channel that names the same repeater as the
 roaming channel chosen before it keeps the repeater in use, as another
-talkgroup there. A change to a channel's settings keeps it too. From
-there the repeater changes only by the rules below: listening and moves
-with auto roaming on, and searches.
+talkgroup there. A change to a channel's settings keeps it too, and so
+does swapping dual watch's sides (3.11). From there the repeater changes
+only by the rules below: listening and moves with auto roaming on, and
+searches.
 
 ### 3.3 The heard list
 
@@ -349,7 +350,9 @@ repeater, as at the start. A pass starts afresh in the new order.
 
 ### 3.9 What the user sees
 
-- Under the channel name: the repeater in use, or `Searching...`.
+- Under the channel name: the repeater in use, or `Searching...`; with
+  dual watch, whose bottom row shows the other side, on the top line
+  unless the middle row shows it.
 - `Not heard` while the repeater in use is not heard; `No repeater answered`
   when a search found none.
 - Menu > Roaming > Status: the state of the repeater in use, by the same
@@ -383,6 +386,31 @@ a second weak level with its own margin, listening while the repeater in
 use is Strong, a minimum time
 between moves, resuming a search where the last one stopped, and learned
 noise floors.
+
+### 3.11 With dual watch
+
+The one receiver also watches dual watch's other side, in turn. Roaming
+works for the main side only: it hears, listens and moves only while the
+receiver is on the main side, and the receiver goes back there before a
+search, PTT or the roam key. Going to the other side pauses an open
+reading, as a check does.
+
+Time away within a battery save cycle with a look at each side (0.6 s)
+is taken as battery save's sleep is: a transmission of the repeater in
+use lasts longer, and is still heard after it. A longer stay there may
+have missed one: that time does not count as silence towards Not heard,
+and silence is judged afresh. This rests on transmissions being longer
+than that time away; not measured yet.
+
+A reading of the repeater in use keeps the receiver on the main side for
+its first 0.72 s, so that it has its bursts. Back on the main side, the
+channel is taken for quiet, for a noise reading, only after 100 ms, when
+a carrier on the air has been reported; when a noise reading is due, the
+look lasts that long.
+
+A roaming channel on the other side listens through the repeater in use
+and gives roaming nothing. Swapping the sides keeps the repeater in use
+when both are roaming channels: the new main side listened through it.
 
 ## 4. Open questions
 

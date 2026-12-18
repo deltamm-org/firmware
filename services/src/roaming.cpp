@@ -232,6 +232,17 @@ void HeardList::pause()
     }
 }
 
+void HeardList::deaf(std::uint8_t position, std::uint32_t ms, std::uint32_t nowMs)
+{
+    for (std::size_t i = 0; i < m_count; ++i) {
+        Entry &e = m_entries[i];
+        if (e.position == position && e.samples > 0) {
+            const std::uint32_t age = nowMs - e.measuredMs;
+            e.measuredMs += std::min(ms, age);
+        }
+    }
+}
+
 void HeardList::flush(std::uint32_t nowMs)
 {
     if (m_pending.position < 0) {
@@ -361,14 +372,14 @@ int ownSite(std::span<const RoamingSite> sites, const OwnRepeater &own)
     return -1;
 }
 
-int ChannelStart::use(const OwnRepeater &own, bool roaming, bool chosen, int ownPosition, int current)
+int ChannelStart::use(const OwnRepeater &own, bool roaming, bool chosen, int ownPosition, int current, bool swapped)
 {
     // A settings change keeps the repeater in use; it may have just made
     // the channel roam, as another roaming zone does. One that names
     // another repeater than the channel set last is a channel change after
     // all: the choice was replaced by the settings change before it was
     // taken.
-    const bool keep = own == m_own && (!chosen || (roaming && m_roaming));
+    const bool keep = (own == m_own && (!chosen || (roaming && m_roaming))) || (swapped && roaming && m_roaming);
     m_own = own;
     m_roaming = roaming;
     return keep && current >= 0 ? current : ownPosition;
