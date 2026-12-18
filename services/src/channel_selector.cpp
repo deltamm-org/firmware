@@ -10,7 +10,7 @@ bool ChannelSelector::load()
     if (const auto s = m_codeplug.settings()) {
         m_settings = *s;
     }
-    m_sideB = m_settings.sideBMain;
+    m_sideB = m_settings.sideBMain == (m_role == Role::Main);
     const std::uint8_t zone = m_sideB ? m_settings.zoneB : m_settings.zoneA;
     const bool zoneOk = loadZone(zone, m_codeplug.zoneSelection(zone, m_sideB)) || stepZone(1);
     if (!zoneOk || (m_sideB ? m_settings.vfoB : m_settings.vfoA)) {

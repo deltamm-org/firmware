@@ -11,31 +11,42 @@
 
 namespace dmm::services {
 
-/// The radio's working channel: a memory channel picked by zone and
+/// One side's working channel: a memory channel picked by zone and
 /// position, or the VFO tuned to any frequency. Starts where the codeplug
-/// left the main side. Nothing is written back.
+/// left the main side, or the other one. Nothing is written back.
 class ChannelSelector
 {
 public:
     static constexpr std::size_t NameBytes = CodeplugSource::ZoneNameBytes + 1;
 
+    /// The side a selector starts on, as the codeplug's main side names it.
+    enum class Role : std::uint8_t
+    {
+        Main,
+        Other,
+    };
+
     /// Changes a memory channel as it is read from the codeplug: values
     /// changed on the radio and not yet written there.
     using Adjust = lib::FnRef<void(std::uint16_t index, Channel &channel)>;
 
-    explicit ChannelSelector(CodeplugSource &codeplug)
-        : m_codeplug(codeplug)
+    explicit ChannelSelector(CodeplugSource &codeplug, Role role = Role::Main)
+        : m_codeplug(codeplug), m_role(role)
     {
     }
 
     /// From now on, every memory channel loaded goes through @p adjust.
     void setAdjust(Adjust adjust) { m_adjust = adjust; }
 
-    /// Reads the settings and the main side's zone and channel. False when
-    /// the codeplug has no usable zone (the VFO is then used).
+    /// Reads the settings and the zone and channel of the side the role
+    /// names. False when the codeplug has no usable zone (the VFO is then
+    /// used).
     bool load();
 
     const CodeplugSettings &settings() const { return m_settings; }
+    /// Settings changed elsewhere since load(), such as by the other
+    /// side's selector; the side, zone and channel stay.
+    void takeSettings(const CodeplugSettings &settings) { m_settings = settings; }
     bool vfoMode() const { return m_vfo; }
     /// The channel to use now, if any.
     const std::optional<Channel> &current() const { return m_current; }
@@ -45,7 +56,7 @@ public:
     /// 1-based position in the zone and the zone's size.
     std::size_t position() const { return m_position + 1; }
     std::size_t zoneSize() const { return m_count; }
-    /// The side in use is side B.
+    /// The selector's side is side B.
     bool sideB() const { return m_sideB; }
     /// The codeplug index of the channel in use, or NoChannel in VFO mode.
     std::uint16_t channelIndex() const
@@ -65,7 +76,8 @@ public:
     /// A zone's name, zero-terminated (empty if unreadable).
     void zoneLabel(std::uint8_t zone, std::span<char, NameBytes> name) { m_codeplug.zoneName(zone, name); }
 
-    /// Squelch level 0..5 of the main side, until the codeplug is read again.
+    /// Squelch level 0..5 of the selector's side, until the codeplug is
+    /// read again.
     void setSquelch(std::uint8_t level);
     std::uint8_t squelch() const { return m_sideB ? m_settings.squelchB : m_settings.squelchA; }
     /// Transmit power of the current channel, until the channel changes.
@@ -83,6 +95,7 @@ private:
     bool loadChannel();
 
     CodeplugSource &m_codeplug;
+    Role m_role;
     std::optional<Adjust> m_adjust;
     CodeplugSettings m_settings;
     bool m_sideB = false;
