@@ -84,6 +84,11 @@ struct Receiving
     bool on;
     bool otherSide = false;
 };
+/// The dual watch's other side is not received (on), or is set anew.
+struct WatchRefused
+{
+    bool on;
+};
 /// Shows the radio's main screen.
 struct ShowStandby
 {
@@ -103,6 +108,17 @@ struct BatterySave
 struct SetAutoRoaming
 {
     bool on;
+};
+/// Turns dual watch on or off as Menu > Channel > Dual watch does
+/// (console).
+struct SetDualWatch
+{
+    bool on;
+};
+/// Makes the other side the main one, as a side key set to it does
+/// (console).
+struct SwapSides
+{
 };
 /// What the key lock covers.
 struct KeyLockSettings
@@ -165,7 +181,7 @@ struct Gps
 };
 
 using Message = std::variant<Backlight, BacklightTime, ShowTestPattern, ShowLog, ShowKeyTest, ToggleView, PanelPower, Keys, KeyEvent, EncoderClicks,
-    EncoderRaw, Volume, Battery, SwitchingOff, Transmitting, Receiving, DmrCall, Roaming, ShowStandby, SetKeyLock, BatterySave, SetAutoRoaming, KeyLockSettings, KeyLockReport, SelectChannel, SettingsReport, Notice, Gps>;
+    EncoderRaw, Volume, Battery, SwitchingOff, Transmitting, Receiving, WatchRefused, DmrCall, Roaming, ShowStandby, SetKeyLock, BatterySave, SetAutoRoaming, SetDualWatch, SwapSides, KeyLockSettings, KeyLockReport, SelectChannel, SettingsReport, Notice, Gps>;
 
 /// Starts the ui task, which owns @p display.
 /// @p input (may be nullptr) gives the key labels; @p settingsStore (may
