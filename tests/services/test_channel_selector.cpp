@@ -118,6 +118,44 @@ TEST_CASE("starts on the main side's zone and its last channel")
     CHECK(sel.zoneSize() == 3);
 }
 
+TEST_CASE("the other side's selector starts on that side's zone and channel")
+{
+    FakeCodeplug cp = sample();
+    cp.s.zoneB = 3;
+    ChannelSelector other(cp, ChannelSelector::Role::Other);
+    REQUIRE(other.load());
+    CHECK(other.sideB());
+    CHECK(std::string(other.zoneName()) == "Far");
+    CHECK(name(other) == "FAR");
+
+    // With side B main, the other side is A.
+    cp.s.sideBMain = true;
+    cp.selectionA[0] = 2;
+    ChannelSelector a(cp, ChannelSelector::Role::Other);
+    REQUIRE(a.load());
+    CHECK_FALSE(a.sideB());
+    CHECK(name(a) == "UHF");
+    ChannelSelector b(cp);
+    REQUIRE(b.load());
+    CHECK(b.sideB());
+    CHECK(name(b) == "FAR");
+}
+
+TEST_CASE("settings taken from the other side's selector keep the side and its channel")
+{
+    FakeCodeplug cp = sample();
+    ChannelSelector main(cp);
+    ChannelSelector other(cp, ChannelSelector::Role::Other);
+    REQUIRE(main.load());
+    REQUIRE(other.load());
+    main.setSquelch(5);
+    other.takeSettings(main.settings());
+    CHECK(other.settings().squelchA == 5);
+    CHECK(other.sideB());
+    CHECK(other.squelch() == other.settings().squelchB);
+    CHECK(name(other) == "S20");
+}
+
 TEST_CASE("the channel in use has its codeplug index, none in VFO mode")
 {
     FakeCodeplug cp = sample();
