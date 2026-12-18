@@ -98,7 +98,8 @@ struct Channel
 enum class KeyFunction : std::uint8_t
 {
     None,
-    Roam, // look for the best repeater of the roaming zone now
+    Roam,      // look for the best repeater of the roaming zone now
+    SwapSides, // the other side becomes the main one
 };
 
 /// Roaming: the repeaters roaming channels use, and whether the radio moves
@@ -128,6 +129,7 @@ struct CodeplugSettings
     std::uint8_t zoneA = 0; // zone index of each side
     std::uint8_t zoneB = 0;
     bool sideBMain = false; // side B is the main one
+    bool dualWatch = false; // the receiver also watches the other side
     KeyLockSettings keyLock;
     std::uint8_t batterySave = 0;       // 0 = off; 1 or 2 = the receiver sleeps 150 or 70 ms per cycle
     std::uint16_t backlightS = 0;       // backlight time after the last key; 0 = always on

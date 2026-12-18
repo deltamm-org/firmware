@@ -161,6 +161,8 @@ TEST_CASE("settings store: kept settings are written after a quiet time, in thei
     s.keyLock.autoLockMs = 30'000;
     s.roaming.zone = 2;
     s.roaming.automatic = true;
+    s.sideBMain = true;
+    s.dualWatch = true;
     r.store.keepSettings(s, 1000);
     CHECK(r.store.pending());
     CHECK(r.store.flush(1000 + D878Uv2SettingsStore::QuietMs - 1) == SaveResult::Unchanged);
@@ -183,6 +185,8 @@ TEST_CASE("settings store: kept settings are written after a quiet time, in thei
     CHECK(t.keyLock.autoLockMs == 30'000);
     CHECK(t.roaming.zone == 2);
     CHECK(t.roaming.automatic);
+    CHECK(t.sideBMain);
+    CHECK(t.dualWatch);
     CHECK((r.byte(Settings + 0xBE) & 0x40) != 0);
 }
 
@@ -485,6 +489,8 @@ std::vector<OutOfRange> outOfRangeCases()
             3},
         {"auto roaming", {{Settings + 0xE7, 2}}, Settings + 0xE7,
             [](CodeplugSettings &s) { s.roaming.automatic = true; }, 1},
+        {"main side", {{Settings + 0x2C, 2}}, Settings + 0x2C, [](CodeplugSettings &s) { s.sideBMain = false; }, 0},
+        {"dual watch", {{Settings + 0x2D, 3}}, Settings + 0x2D, [](CodeplugSettings &s) { s.dualWatch = false; }, 0},
         {"GPS systems", {{SettingsExtension + 0x35, 9}}, SettingsExtension + 0x35,
             [](CodeplugSettings &s) { s.gpsSystems = 7; }, 6},
     };
