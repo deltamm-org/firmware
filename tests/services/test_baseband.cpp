@@ -452,14 +452,25 @@ TEST_CASE("after a sleep the digital reception listens again, its set-up kept")
     CHECK_FALSE(baseband.listenAgain());
 }
 
-TEST_CASE("a rested digital reception is set to receive before it listens again")
+TEST_CASE("a rested chip wakes on FM; a rested digital reception is set to receive before it listens again")
 {
     FakeSct3258 chip;
     FakeBoard board;
     Sct3258 sct(chip, noDelay);
     Sct3258Baseband baseband(sct, board, Blob, TestAudio, testTrims);
     REQUIRE(baseband.start());
-    CHECK_FALSE(baseband.rest());
+
+    // On FM the chip rests too, and wakes on its own order; nothing listens.
+    chip.packets.clear();
+    REQUIRE(baseband.rest());
+    REQUIRE(baseband.wake());
+    REQUIRE(chip.packets.size() == 2);
+    CHECK(chip.packets[0] == std::vector<std::uint8_t>{0x00, 0x15, 0x14});
+    CHECK(chip.packets[1] == std::vector<std::uint8_t>{0x00, 0x15, 0x00});
+    CHECK_FALSE(baseband.listenAgain());
+    chip.packets.clear();
+    REQUIRE(baseband.wake()); // awake already: nothing sent
+    CHECK(chip.packets.empty());
 
     dmm::services::dmr::ChannelSettings settings;
     settings.slot = 1;

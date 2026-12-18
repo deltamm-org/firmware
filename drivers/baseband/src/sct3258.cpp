@@ -107,7 +107,6 @@ Sct3258::BootResult Sct3258::boot(std::span<const std::uint8_t> blob, std::uint8
 void Sct3258::send(std::uint8_t type, std::span<const std::uint8_t> fields)
 {
     if (m_resting) {
-        m_resting = false;
         wake();
     }
     std::uint8_t packet[6 + Packet::MaxFields + 1];
@@ -335,13 +334,17 @@ bool Sct3258::rest()
     return true;
 }
 
-void Sct3258::wake()
+bool Sct3258::wake()
 {
+    if (!m_resting) {
+        return true;
+    }
+    m_resting = false;
     // A resting chip is woken before anything else is sent to it. Awake,
     // it answers the rest first, then the wake: the second answer is
     // taken here, so it cannot pass for the next command's.
     const std::uint8_t normal[] = {ChipLowPower, LowPowerNormal};
-    control(normal);
+    const bool woke = control(normal) == 0;
     Packet late;
     for (int i = 0; i < MaxStalePackets && receive(late, WakeAnswerMs); ++i) {
         if (!isReport(late)) {
@@ -349,6 +352,7 @@ void Sct3258::wake()
         }
         keep(late);
     }
+    return woke;
 }
 
 bool Sct3258::codecWrite(std::uint8_t page, std::uint8_t reg, std::uint8_t value)

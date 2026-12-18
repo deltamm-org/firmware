@@ -1720,14 +1720,13 @@ void saveSleep()
             }
         });
     }
-    // The baseband rests with the receiver; the next command wakes it.
-    if (fmChannel.digital) {
-        withBaseband([](auto &b) {
-            if (b.info().running && !b.rest()) {
-                log::debug("dmr") << "baseband did not rest";
-            }
-        });
-    }
+    // The baseband rests with the receiver; the wake or the next command
+    // wakes it.
+    withBaseband([](auto &b) {
+        if (b.info().running && !b.rest()) {
+            log::debug("power") << "baseband did not rest";
+        }
+    });
     listenPending = false;
     fm->sleepReceiver();
     // Nothing is heard while asleep; the next look starts afresh.
@@ -1751,13 +1750,22 @@ void saveSleep()
     }
 }
 
-// Wakes a receiver battery save put to sleep. A DMR reception then looks
-// for a carrier again once the receiver has settled, as it was off
-// meanwhile.
+// Wakes a receiver battery save put to sleep, with the baseband rested
+// beside it. A DMR reception then looks for a carrier again once the
+// receiver has settled, as it was off meanwhile.
 void saveWake()
 {
     if (!fm->receiverAsleep()) {
         return;
+    }
+    // On FM the baseband wakes first, so its audio path is on before the
+    // squelch can open; a DMR reception wakes it as it listens again.
+    if (!fmChannel.digital) {
+        withBaseband([](auto &b) {
+            if (b.info().running && !b.wake()) {
+                log::debug("power") << "baseband did not wake";
+            }
+        });
     }
     fm->wakeReceiver();
     saveWokeAt = os::nowMs();
