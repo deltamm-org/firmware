@@ -268,6 +268,19 @@ inline const char *watchStay(const SideHeard &s, std::uint32_t trafficMs)
     return nullptr;
 }
 
+/// Checks of other repeaters a search makes in a row while dual watch
+/// shares the receiver, before the other watched side gets a look: each
+/// check leaves that side unwatched for a tenth of a second or more.
+constexpr int ChecksBetweenLooks = 2;
+
+/// Whether a search pass breaks off for a look at the other watched side
+/// after a check: @p checks made in a row since the last look, the last of
+/// which @p listenedOn for slot timing after a carrier, which made it long.
+inline bool lookAfterCheck(int checks, bool listenedOn)
+{
+    return listenedOn || checks >= ChecksBetweenLooks;
+}
+
 /// Whether @p message needs the receiver on the main side, where the
 /// channel in use is set up, before it is handled; with dual watch it may
 /// be on the other side. Every message type is listed, as above.

@@ -1628,7 +1628,8 @@ Heard listenHere(os::Ticks carrierMs, os::Ticks timingMs, os::Ticks burstMs)
     if (h.refused) {
         return h;
     }
-    if (!h.cut && awaitCarrier(carrierMs) && awaitDmrEvent(services::dmr::Event::Kind::SlotFound, timingMs)) {
+    h.carrier = !h.cut && awaitCarrier(carrierMs);
+    if (h.carrier && awaitDmrEvent(services::dmr::Event::Kind::SlotFound, timingMs)) {
         burstColourCode = NoColourCode;
         awaitDmrEvent(services::dmr::Event::Kind::Burst, burstMs);
         h.colourCode = burstColourCode;
@@ -2479,6 +2480,11 @@ bool watchStep(const Holds &h, os::Ticks now)
     if (!runs || transmitting || !fm->receiving()) {
         return false;
     }
+    // A search pass waits for a look at the other watched side: the look at
+    // roaming's side, which going back to the repeater in use began, ends.
+    if (roam::wantsLook() && otherTuned == roamOther) {
+        watch.endLook();
+    }
     if (watch.update(now, h.stay != nullptr, saver.sleepDue(now, h.awake != nullptr)) !=
         services::DualWatch::Action::Switch) {
         return false;
@@ -3095,7 +3101,7 @@ void radioMain(void *)
         } else if (callIgnored && (!roamOther || otherTuned)) {
             roam::otherCall();
         }
-        roam::step();
+        roam::step(watch.on());
         restartIfRefusing();
         if (transmitting && timeoutS != 0 && os::nowMs() - transmitStarted >= static_cast<os::Ticks>(timeoutS) * 1000) {
             stopTransmit("timeout");

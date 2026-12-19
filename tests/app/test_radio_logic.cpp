@@ -393,3 +393,12 @@ TEST_CASE("dual watch stays on a side for what may be for this radio, and moves 
     reply.digital = false;
     CHECK(stay(reply) == "reply time");
 }
+
+TEST_CASE("a search under dual watch looks at the other side after two checks, or after a long one")
+{
+    using dmm::app::radio::logic::lookAfterCheck;
+    CHECK_FALSE(lookAfterCheck(1, false));
+    CHECK(lookAfterCheck(2, false));
+    // A check that heard a carrier listened on for slot timing.
+    CHECK(lookAfterCheck(1, true));
+}

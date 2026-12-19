@@ -408,6 +408,19 @@ have missed one: that time does not count as silence towards Not heard,
 and silence is judged afresh. This rests on transmissions being longer
 than that time away; not measured yet.
 
+A search pass leaves the side roaming does not work for unheard while
+it lasts: with seven repeaters to check, about 1 s. Under dual watch the
+pass breaks off after every two checks, or after one that heard a
+carrier and listened on for slot timing, for a look at that side; back
+on the repeater in use first, its look there ends at once. The pass goes
+on after the look, or after 0.5 s when something keeps the receiver on
+roaming's side, and roaming moves only once the pass is over. That side
+then goes unheard for about 0.3 s at a time, up to about 0.65 s when a
+check hears a carrier and listens on, and a pass over seven repeaters
+takes about a fifth longer. A beacon
+longer than a pass is still checked while it lasts; a shorter one is
+caught less often. The other repeaters' beacon lengths are not measured.
+
 A reading of the repeater in use keeps the receiver on roaming's side
 for its first 0.72 s, so that it has its bursts. Back on that side, the
 channel is taken for quiet, for a noise reading, only after 100 ms, when
