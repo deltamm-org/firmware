@@ -2749,6 +2749,13 @@ void leaveOther()
     roam::watchingOther(roamOther);
 }
 
+// The sides swapped: each side's times go with it.
+void swapSideTimes()
+{
+    std::swap(leftAt[0], leftAt[1]);
+    std::swap(detailLoggedAt[0], detailLoggedAt[1]);
+}
+
 // The sides were swapped with the receiver on the other side, or hearing
 // it alongside, and the new main side's settings taken: when the
 // receiver is tuned as they ask (@p tuned), what it hears goes on, now on
@@ -2766,6 +2773,7 @@ bool keepSwapped(const Tuned &tuned)
         // The look and a hold for a reply go on.
         watch.relabel(services::DualWatch::Side::Main);
         otherTuned = false;
+        swapSideTimes();
         roam::watchingOther(roamOther);
         heardOther = false;
         callOther = false;
@@ -2782,6 +2790,24 @@ bool keepSwapped(const Tuned &tuned)
     return true;
 }
 
+// The sides were swapped with the receiver on the main side, kept there
+// by what it hears: that goes on, now on the other side. The new main
+// side is set up when the receiver moves there.
+void keepOnOther()
+{
+    watch.relabel(services::DualWatch::Side::Other);
+    otherTuned = true;
+    swapSideTimes();
+    roam::watchingOther(!roamOther);
+    heardOther = speakerOpen;
+    callOther = false;
+    mainRefused = false;
+    if (speakerOpen) {
+        ui::post(ui::Receiving{true, heardOther});
+    }
+    logReceiveKept();
+}
+
 void applyChannel(const UseChannel &u)
 {
     wakeForCommand();
@@ -2792,18 +2818,26 @@ void applyChannel(const UseChannel &u)
     // runs, for roaming to work there; for a swap it may still be.
     const bool alongside = otherAlongside || (roamOther && !otherTuned && channelUsed && alongsideMain());
     const bool swapTuned = u.swapped && (alongside || (otherTuned && receivesAlike(otherChannel, otherSquelch, u.channel, u.squelch)));
+    // Sides swapped while the receiver is on the main side, kept there by
+    // a call, the time for a reply or a signal: it is tuned to the new
+    // other side already, and what it hears goes on there.
+    const bool heardHere = speakerOpen || call.active() || watch.held() || watchHeldBy != nullptr;
+    const bool swapKept = u.swapped && !alongside && !otherTuned && watch.on() && u.dualWatch && heardHere &&
+        receiveRefusal == nullptr && !setUpRefused && receivesAlike(usedChannel, usedSquelch, u.watch, u.watchSquelch);
+    // What each side heard goes with it.
+    const bool sidesSwap = (swapTuned && otherTuned) || swapKept;
     const Tuned tuned = tunedNow();
     const services::CarrierHold mainHold = saveCarrier[0];
     const bool mainOthers = othersCall[0];
     const logic::InboundSlot mainInbound = inbound;
-    if (swapTuned && otherTuned) {
+    if (sidesSwap) {
         saveCarrier[0] = saveCarrier[1];
         othersCall[0] = othersCall[1];
         inbound = otherInbound;
     }
     const bool watchChanged = takeWatch(u);
     // The main side before is the other side now.
-    if (swapTuned && otherTuned) {
+    if (sidesSwap) {
         saveCarrier[1] = mainHold;
         othersCall[1] = mainOthers;
         otherInbound = mainInbound;
@@ -2817,9 +2851,10 @@ void applyChannel(const UseChannel &u)
     const bool roamOtherNow = !mainRoams && watchWanted && otherChannel.digital() && otherChannel.roaming;
     const bool roamMoved = roamOtherNow != roamOther;
     roamOther = roamOtherNow;
-    // A swap kept as tuned leaves the receiver on the new main side.
+    // A swap kept as tuned leaves the receiver on the new main side, one
+    // kept as heard on the new other side.
     if (roamMoved) {
-        roam::watchingOther((otherTuned && !swapTuned) != roamOther);
+        roam::watchingOther((swapKept || (otherTuned && !swapTuned)) != roamOther);
     }
     // On the other side, a repeater in use set anew needs the receiver
     // tuned again: it leaves that side.
@@ -2855,22 +2890,31 @@ void applyChannel(const UseChannel &u)
         keepReceiving(c, u.squelch);
         return;
     }
-    if (!swapTuned) {
+    if (!swapTuned && !swapKept) {
         othersCall[0] = false;
     }
     usedChannel = c;
     usedSquelch = u.squelch;
     channelUsed = true;
-    setUpReceive(c, u.squelch);
+    // Kept on the other side, the receiver keeps that side's set-up.
+    if (!swapKept) {
+        setUpReceive(c, u.squelch);
+    }
     transmitHz = c.transmitHz;
     transmitTone = c.transmitTone;
     powerLevel = c.power;
     receiveOnly = c.receiveOnly;
     transmitPermit = c.transmitPermit;
+    // Kept on the other side, the receiver is there before roaming takes
+    // the main side's channel, whose repeater in use waits for the main
+    // side's next set-up.
+    if (swapKept) {
+        keepOnOther();
+    }
     if (!roamOther) {
         roam::useChannel(c, u.chosen, u.swapped);
     }
-    if (!swapTuned || !keepSwapped(tuned)) {
+    if (!swapKept && (!swapTuned || !keepSwapped(tuned))) {
         receive();
     }
     if (receiveRefusal != nullptr) {
