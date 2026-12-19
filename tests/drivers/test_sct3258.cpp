@@ -7,6 +7,8 @@
 #include <doctest/doctest.h>
 
 #include <cstring>
+#include <string>
+#include <utility>
 #include <vector>
 
 using namespace dmm::drivers::baseband;
@@ -261,4 +263,32 @@ TEST_CASE("a DMR data frame goes out with the colour code and is acknowledged")
         std::vector<std::uint8_t>{0x08, 0x77, 0x01, 0x43, 0x01, 0x09, 0, 0, 0, 0, 0, 0xF4, 0x12, 0xD6, 0x87});
     const std::vector<std::uint8_t> tooLong(37, 0);
     CHECK_FALSE(sct.sendFrame(1, 0x01, tooLong));
+}
+
+TEST_CASE("a late answer to an earlier packet does not pass for the next one's")
+{
+    FakeSct3258 chip;
+    Sct3258 sct(chip, noDelay);
+    std::uint8_t ack = 0;
+    REQUIRE(sct.boot(Blob, ack) == Sct3258::BootResult::Ready);
+    // The answer to an earlier packet, after the next one went out.
+    const std::pair<std::uint8_t, std::vector<std::uint8_t>> lateAnswer{0x00, {0x18, 0x00}};
+    chip.reportsBeforeReply = {lateAnswer};
+    CHECK(sct.codecWrite(0, 0x2A, 0x30));
+    const std::uint8_t carrier[] = {Sct3258::CarrierReady, 0};
+    chip.reportsBeforeReply = {lateAnswer};
+    CHECK(sct.control(carrier) == 0);
+    // A codec command's late acknowledgement.
+    chip.reportsBeforeReply = {{0x40, {0x17, 0x00}}};
+    CHECK(sct.control(carrier) == 0);
+    chip.reportsBeforeReply = {lateAnswer};
+    char text[16];
+    REQUIRE(sct.queryText(Sct3258::QueryProduct, text, sizeof text));
+    CHECK(std::string(text) == "CT3258F");
+    CHECK(sct.refusedInRow() == 0);
+    // An error still answers a control packet.
+    const std::uint8_t unknown[] = {0x7E, 0x00};
+    chip.reportsBeforeReply = {lateAnswer};
+    CHECK(sct.control(unknown) == 0x104);
+    CHECK(sct.refusedInRow() == 1);
 }
