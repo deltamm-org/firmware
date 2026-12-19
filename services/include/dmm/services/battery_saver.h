@@ -94,6 +94,15 @@ public:
         }
     }
 
+    /// Whether update() at @p nowMs, with @p signal and the radio still
+    /// idle, puts the receiver to sleep: a running cycle's look is over and
+    /// nothing keeps the receiver awake.
+    bool sleepDue(std::uint32_t nowMs, bool signal) const
+    {
+        const bool held = m_held && static_cast<std::int32_t>(nowMs - m_heldUntil) < 0;
+        return m_active && !m_asleep && !signal && !held && static_cast<std::int32_t>(nowMs - m_until) >= 0;
+    }
+
     /// Cycling: the receiver sleeps and looks in turn.
     bool active() const { return m_active; }
     bool asleep() const { return m_asleep; }
@@ -131,28 +140,57 @@ class CarrierHold
 {
 public:
     static constexpr std::uint32_t DropoutMs = 500;
+    /// A carrier heard after this long with no step is a new one: the
+    /// receiver was on another channel for longer than a battery save cycle
+    /// with a look at each of two, and their set-ups.
+    static constexpr std::uint32_t AwayMs = BatterySaver::periodMs(1) + 3 * BatterySaver::LookMs;
 
     /// One step at @p nowMs with the carrier @p heard or not and a window
     /// of @p windowMs; true while the carrier holds.
     bool update(std::uint32_t nowMs, bool heard, std::uint32_t windowMs)
     {
+        m_started = false;
+        const bool unseen = nowMs - m_stepMs >= AwayMs;
+        m_stepMs = nowMs;
         if (heard) {
-            if (!m_heard) {
+            if (!m_heard || unseen) {
                 m_heard = true;
+                m_started = true;
                 m_sinceMs = nowMs;
             }
             m_atMs = nowMs;
         } else if (m_heard && (nowMs - m_sinceMs >= windowMs || nowMs - m_atMs >= DropoutMs)) {
             m_heard = false;
         }
+        return holds(nowMs, windowMs);
+    }
+    /// Whether the carrier holds at @p nowMs, with no new step: while it is
+    /// not known whether it is heard.
+    bool holds(std::uint32_t nowMs, std::uint32_t windowMs) const
+    {
         return m_heard && nowMs - m_sinceMs < windowMs && nowMs - m_atMs < DropoutMs;
     }
+    /// A carrier is on: the last step heard it, or it has been gone for
+    /// less than DropoutMs and its window still runs.
+    bool present() const { return m_heard; }
+    /// The last step found a new carrier.
+    bool started() const { return m_started; }
+    /// When the carrier on now started.
+    std::uint32_t sinceMs() const { return m_sinceMs; }
+    /// A carrier is on and was heard less than DropoutMs before @p nowMs.
+    bool lately(std::uint32_t nowMs) const { return m_heard && nowMs - m_atMs < DropoutMs; }
 
     /// Nothing heard; the next carrier is a new one.
-    void reset() { m_heard = false; }
+    void reset()
+    {
+        m_heard = false;
+        m_started = false;
+    }
 
 private:
     bool m_heard = false;
+    bool m_started = false;
+    std::uint32_t m_stepMs = 0;
     std::uint32_t m_sinceMs = 0;
     std::uint32_t m_atMs = 0;
 };

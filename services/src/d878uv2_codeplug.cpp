@@ -18,7 +18,20 @@ using namespace d878uv2;
 namespace {
 
 // Programmable key function codes.
+constexpr std::uint8_t KeySwapSides = 0x13;
 constexpr std::uint8_t KeyRoam = 0x24;
+
+KeyFunction keyFunction(std::uint8_t code)
+{
+    switch (code) {
+    case KeyRoam:
+        return KeyFunction::Roam;
+    case KeySwapSides:
+        return KeyFunction::SwapSides;
+    default:
+        return KeyFunction::None;
+    }
+}
 
 constexpr std::uint32_t BlockBytes = 0x20000;
 constexpr std::uint32_t MarkerOffset = BlockBytes - 8;
@@ -212,6 +225,7 @@ CodeplugSettings decodeSettings(std::span<const std::uint8_t> b)
     s.zoneA = b[0x1F];
     s.zoneB = b[0x20];
     s.sideBMain = b[0x2C] != 0;
+    s.dualWatch = b[0x2D] != 0;
     const std::uint8_t lock = b[0xBE];
     s.keyLock.knob = (lock & 0x01) != 0;
     s.keyLock.keypad = (lock & 0x02) != 0;
@@ -230,8 +244,8 @@ CodeplugSettings decodeSettings(std::span<const std::uint8_t> b)
     s.timeZoneMinutes = b[0x30] <= 52 ? static_cast<std::int16_t>((b[0x30] - 24) * 30) : 0;
     // Side keys PF1..PF3: short presses, then long presses.
     for (std::size_t k = 0; k < CodeplugSettings::SideKeys; ++k) {
-        s.sideShort[k] = b[0x10 + k] == KeyRoam ? KeyFunction::Roam : KeyFunction::None;
-        s.sideLong[k] = b[0x41 + k] == KeyRoam ? KeyFunction::Roam : KeyFunction::None;
+        s.sideShort[k] = keyFunction(b[0x10 + k]);
+        s.sideLong[k] = keyFunction(b[0x41 + k]);
     }
     if (b.size() >= 0xE8) {
         RoamingSettings &r = s.roaming;

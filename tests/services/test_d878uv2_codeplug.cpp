@@ -193,7 +193,7 @@ TEST_CASE("the extended settings give the GPS satellite systems")
     CHECK(s.fmMicrophoneLevel == 2);
 }
 
-TEST_CASE("settings: squelch, zones, timeout, key lock, battery save and backlight")
+TEST_CASE("settings: squelch, zones, sides, timeout, key lock, battery save and backlight")
 {
     std::vector<std::uint8_t> b(0x100, 0);
     b[0x02] = 1; // auto key lock
@@ -209,6 +209,10 @@ TEST_CASE("settings: squelch, zones, timeout, key lock, battery save and backlig
     b[0x28] = 1;  // GPS on
     b[0x30] = 30; // UTC+3:00
     b[0x2C] = 1;
+    b[0x2D] = 1;    // dual watch
+    b[0x11] = 0x13; // PF2 short: the other side becomes main
+    b[0x42] = 0x24; // PF2 long: roaming search
+    b[0x43] = 0x05; // PF3 long: a function the radio does not have
     b[0x37] = 2;    // menu exit 15 s
     b[0xBE] = 0x0B; // knob, keypad, side
     const auto s = dmm::services::decodeSettings(b);
@@ -220,6 +224,11 @@ TEST_CASE("settings: squelch, zones, timeout, key lock, battery save and backlig
     CHECK(s.zoneA == 3);
     CHECK(s.zoneB == 7);
     CHECK(s.sideBMain);
+    CHECK(s.dualWatch);
+    CHECK(s.sideShort[0] == dmm::services::KeyFunction::None);
+    CHECK(s.sideShort[1] == dmm::services::KeyFunction::SwapSides);
+    CHECK(s.sideLong[1] == dmm::services::KeyFunction::Roam);
+    CHECK(s.sideLong[2] == dmm::services::KeyFunction::None);
     CHECK(s.keyLock.knob);
     CHECK(s.keyLock.keypad);
     CHECK(s.keyLock.side);
@@ -235,8 +244,10 @@ TEST_CASE("settings: squelch, zones, timeout, key lock, battery save and backlig
     b[0x27] = 99; // out of range: always on
     b[0x28] = 0;
     b[0x30] = 7; // UTC-8:30
+    b[0x2D] = 0;
     b[0xBE] = 0x10;
     const auto t = dmm::services::decodeSettings(b);
+    CHECK_FALSE(t.dualWatch);
     CHECK(t.batterySave == 1);
     CHECK(t.backlightS == 0);
     CHECK_FALSE(t.gps);
