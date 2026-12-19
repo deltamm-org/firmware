@@ -319,6 +319,10 @@ bool mainRefused = false;
 constexpr os::Ticks DetailLogMs = 10000;
 os::Ticks detailLoggedAt[2] = {};
 bool lookLogged = true;
+// Each look logged as it ends (setWatchLog), with the last thing that
+// kept the receiver there.
+std::atomic<bool> watchLog{false};
+const char *lookHeldBy = nullptr;
 
 // The baseband refused the receive set-up. A channel set is set up anew
 // on the next channel change, as is the main side once dual watch stops
@@ -2280,8 +2284,44 @@ Holds heldBy(os::Ticks now)
     return h;
 }
 
+// The dual watch look at the side the receiver is on ends: @p then says
+// how.
+[[gnu::noinline]] void logLook(const char *then)
+{
+    const char *held = lookHeldBy;
+    lookHeldBy = nullptr;
+    if (!watchLog.load(std::memory_order_relaxed)) {
+        return;
+    }
+    lib::StaticString<120> what;
+    what << (otherTuned ? "other" : "main") << " side " << os::nowMs() - settlingSince << " ms, held by "
+         << (held != nullptr ? held : "nothing");
+    if (fmChannel.digital) {
+        if (timingFound) {
+            what << ", timing +" << static_cast<int>(timingVerifiedAt - settlingSince) << " ms"
+                 << (slotsTrusted ? "" : ", slots not trusted");
+        } else if (timingSeen) {
+            what << ", timing not verified";
+        } else if (carrierHeard) {
+            what << ", carrier";
+        }
+        if (slotIdle) {
+            what << ", slot quiet";
+        }
+        if (callIgnored || othersCall[otherTuned ? 1 : 0]) {
+            what << ", others' call";
+        }
+    } else if (carrierGate.heard()) {
+        what << ", carrier";
+    }
+    log::debug("watch") << what.view() << "; " << then;
+}
+
 void saveSleep()
 {
+    if (watch.on()) {
+        logLook("asleep");
+    }
     // The digital reception stops looking first; otherwise the sleeping
     // receiver passes for a carrier. One still waiting to listen again
     // was never told to.
@@ -2641,6 +2681,7 @@ bool watchStep(const Holds &h, os::Ticks now)
         services::DualWatch::Action::Switch) {
         return false;
     }
+    logLook("moved");
     deferAnalog = true;
     if (watch.side() == services::DualWatch::Side::Other) {
         tuneOther();
@@ -2703,6 +2744,9 @@ void receiverStep()
     const bool receiverOn = !transmitting && (fm->receiving() || fm->receiverAsleep());
     const Holds h = receiverOn ? heldBy(now) : Holds{};
     watchHeldBy = h.stay;
+    if (h.stay != nullptr) {
+        lookHeldBy = h.stay;
+    }
     if (watchStep(h, now)) {
         saveAwakeFor = h.awake;
         return;
@@ -3327,6 +3371,11 @@ bool carrier()
 bool speakerOn()
 {
     return speakerShown.load();
+}
+
+void setWatchLog(bool on)
+{
+    watchLog.store(on, std::memory_order_relaxed);
 }
 
 void setLevelLog(bool on)
