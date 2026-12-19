@@ -189,8 +189,9 @@ TEST_CASE("with dual watch, a retune, PTT or a search goes to the main side firs
     CHECK(needsMainSide(FmTransmitFrequency{0}));
     CHECK(needsMainSide(DmrReceive{433'450'000, 1, 1}));
     CHECK(needsMainSide(PttFor{500}));
-    CHECK(needsMainSide(RoamNow{}));
-    CHECK(needsMainSide(RoamUse{0}));
+    // Roaming moves the receiver to its own side itself.
+    CHECK_FALSE(needsMainSide(RoamNow{}));
+    CHECK_FALSE(needsMainSide(RoamUse{0}));
     // Neither volume, settings for the next transmission, nor a status:
     // it would cut what is heard on the other side.
     CHECK_FALSE(needsMainSide(FmStatus{}));

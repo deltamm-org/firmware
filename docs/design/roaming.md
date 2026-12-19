@@ -390,10 +390,16 @@ noise floors.
 ### 3.11 With dual watch
 
 The one receiver also watches dual watch's other side, in turn. Roaming
-works for the main side only: it hears, listens and moves only while the
-receiver is on the main side, and the receiver goes back there before a
-search, PTT or the roam key. Going to the other side pauses an open
-reading, as a check does.
+works for one side: the main side's channel when it roams, else the
+other side's when that one roams. It hears, listens and moves only while
+the receiver is on that side, and the receiver goes there before a
+search asked for with the roam key; PTT goes out on the main side, and a
+search for a call only on a roaming main side. Going to the other side
+pauses an open reading, as a check does. Roaming on the other side sets
+only that side's reception, and its wake-ups go out as that side's
+channel transmits, never through the main side's transmission. That
+side is never heard alongside the main one; while its channel is not
+received, roaming waits.
 
 Time away within a battery save cycle with a look at each side (0.6 s)
 is taken as battery save's sleep is: a transmission of the repeater in
@@ -402,15 +408,17 @@ have missed one: that time does not count as silence towards Not heard,
 and silence is judged afresh. This rests on transmissions being longer
 than that time away; not measured yet.
 
-A reading of the repeater in use keeps the receiver on the main side for
-its first 0.72 s, so that it has its bursts. Back on the main side, the
+A reading of the repeater in use keeps the receiver on roaming's side
+for its first 0.72 s, so that it has its bursts. Back on that side, the
 channel is taken for quiet, for a noise reading, only after 100 ms, when
 a carrier on the air has been reported; when a noise reading is due, the
 look lasts that long.
 
-A roaming channel on the other side listens through the repeater in use
-and gives roaming nothing. Swapping the sides keeps the repeater in use
-when both are roaming channels: the new main side listened through it.
+With both sides roaming channels, the main side's roams, and the other
+side listens through its repeater in use and gives roaming nothing.
+Swapping the sides keeps the repeater in use when both are roaming
+channels, the new main side listened through it, and when roaming moves
+with its channel to the other side.
 
 ## 4. Open questions
 

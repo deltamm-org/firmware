@@ -275,8 +275,8 @@ inline bool needsMainSide(const Message &message)
 {
     return lib::visit(
         lib::Overload{
-            // Change the main side's receive set-up, transmit, or roam,
-            // which works through the main side's channel.
+            // Change the main side's receive set-up, or transmit, which
+            // works through the main side's channel.
             [](const FmReceive &) { return true; },
             [](const FmIdle &) { return true; },
             [](const FmSquelch &) { return true; },
@@ -284,8 +284,10 @@ inline bool needsMainSide(const Message &message)
             [](const FmTransmitFrequency &) { return true; },
             [](const DmrReceive &) { return true; },
             [](const PttFor &) { return true; },
-            [](const RoamNow &) { return true; },
-            [](const RoamUse &) { return true; },
+            // A search, or a repeater asked for, goes to the side roaming
+            // works for, which may be the other side.
+            [](const RoamNow &) { return false; },
+            [](const RoamUse &) { return false; },
             // A restart sets up again the side tuned to; statuses only
             // read, and the chips' own commands, settings for the next
             // transmission and the rest do not concern the side.

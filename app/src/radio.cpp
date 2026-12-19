@@ -200,6 +200,14 @@ services::Channel otherChannel;
 std::uint8_t otherSquelch = 0;
 bool otherTuned = false;
 bool otherRefused = false;
+// Roaming works for the other side's channel: with dual watch, the only
+// one of the two that roams. Otherwise it works for the main side's.
+bool roamOther = false;
+// Where roaming last put the receiver: the repeater in use, or one it
+// checks. With roaming on the other side the main side's set-up is not
+// roaming's.
+std::uint32_t roamHz = 0;
+std::uint8_t roamColourCode = 0;
 // The other side receives as the main side is tuned to (on DMR the
 // frequency, colour code and slot; on FM the same set-up): it is heard
 // alongside, with no retune.
@@ -386,10 +394,15 @@ void showTransmitting(bool on)
 
 // No beep may go out on the air: beeps are off from just before the
 // transmitter is keyed until it is off again.
-const char *keyTransmitter(const services::FmChannel &channel)
+const char *keyTransmitter(const services::FmChannel &channel, services::PowerLevel power)
 {
     audio::setTransmitting(true);
-    return fm->transmit(channel, powerLevel);
+    return fm->transmit(channel, power);
+}
+
+const char *keyTransmitter(const services::FmChannel &channel)
+{
+    return keyTransmitter(channel, powerLevel);
 }
 
 void unkeyTransmitter()
@@ -708,8 +721,9 @@ services::dmr::Target callTarget()
 void endCall(const char *why)
 {
     // The gap between overs counts from the call's end, also when it ends
-    // without a terminator; a call for others leaves none.
-    if (call.active()) {
+    // without a terminator; a call for others leaves none. A call on the
+    // side roaming does not work for is not its repeater's.
+    if (call.active() && (!roamOther || otherTuned)) {
         roam::callHeard();
     }
     callIgnored = false;
@@ -1119,12 +1133,15 @@ void pollDmr()
             dmrBurstSeen = true;
             dmrBurstAt = carrierPolled;
         }
-        if (os::nowMs() - settlingSince >= SaveSettleMs && !otherTuned) {
-            noteLevel(s.rssiDbm);
+        if (os::nowMs() - settlingSince >= SaveSettleMs) {
+            if (!otherTuned) {
+                noteLevel(s.rssiDbm);
+            }
             // With dual watch, a carrier on the air is reported only so long
             // after the receiver came: until then the channel is not taken
-            // for quiet.
-            if (!carrierHeard && (!watch.on() || os::nowMs() - movedAt >= CarrierReportMs)) {
+            // for quiet. Roaming reads the noise on its own side.
+            if (otherTuned == roamOther && !carrierHeard &&
+                (!watch.on() || os::nowMs() - movedAt >= CarrierReportMs)) {
                 roam::quiet(s.rssiDbm);
             }
         }
@@ -1304,7 +1321,7 @@ bool searchInterrupted()
 
 bool canRoam()
 {
-    return !transmitting && !call.active() && !otherTuned && deferredCount == 0 && !pttKey.changed() &&
+    return !transmitting && !call.active() && otherTuned == roamOther && deferredCount == 0 && !pttKey.changed() &&
         !channelAsked.waiting() && (fm->receiving() || receiveRefusal != nullptr);
 }
 
@@ -1464,7 +1481,7 @@ CallStart startDigitalTransmit(services::FmChannel channel)
         }
         if (w == Wake::NoAnswer) {
             // On a roaming channel a silent repeater starts a search instead.
-            if (roam::channel()) {
+            if (roam::channel() && !roamOther) {
                 log::info("dmr") << "PTT: the repeater did not answer";
             } else {
                 logDmrRefused("the repeater did not answer", "No repeater");
@@ -1568,21 +1585,31 @@ services::FmChannel callChannel()
 
 void useRepeater(std::uint32_t receiveHz, std::uint32_t transmitHzIn, std::uint8_t colourCode)
 {
+    roamHz = receiveHz;
+    roamColourCode = colourCode;
+    // Roaming for the other side sets the receiver only while it is there,
+    // and never the main side's transmission; the other side takes the
+    // repeater in use at its next set-up.
+    if (roamOther && !otherTuned) {
+        return;
+    }
     fmChannel.receiveHz = receiveHz;
     fmChannel.transmitHz = transmitHzIn;
     dmrSettings.colourCode = colourCode;
-    transmitHz = fmChannel.transmitHz;
+    if (!roamOther) {
+        transmitHz = fmChannel.transmitHz;
+    }
     dmrRepeater = fmChannel.receiveHz != fmChannel.transmitHz;
 }
 
 std::uint32_t tunedHz()
 {
-    return fmChannel.receiveHz;
+    return roamOther ? roamHz : fmChannel.receiveHz;
 }
 
 std::uint8_t tunedColourCode()
 {
-    return dmrSettings.colourCode;
+    return roamOther ? roamColourCode : dmrSettings.colourCode;
 }
 
 void leaveCall()
@@ -1649,12 +1676,30 @@ Wake wakeRepeater(int tries, const char *&problem)
         return Wake::Refused;
     }
     services::FmChannel wake = callChannel();
+    services::PowerLevel power = powerLevel;
+    // A search for the other side wakes the repeater tuned to there, on its
+    // input and as that side's channel transmits; the main side's
+    // transmission is not touched.
+    if (otherTuned ? otherChannel.receiveOnly : receiveOnly) {
+        problem = "the channel is receive only";
+        logWakeNotSent(problem);
+        return Wake::Refused;
+    }
+    if (otherTuned) {
+        wake.transmitHz = dmrTransmitHz();
+        power = otherChannel.power;
+    }
+    if (!transmitAllowed(wake.transmitHz)) {
+        problem = "outside the radio's transmit bands";
+        logWakeNotSent(problem);
+        return Wake::Refused;
+    }
     wake.continuous = true;
     const std::uint32_t id = ownDmrId();
     bool answered = false;
     withBaseband([&](auto &b) {
         for (int t = 0; t < tries && !answered && !setUpCancelled(); ++t) {
-            problem = keyTransmitter(wake);
+            problem = keyTransmitter(wake, power);
             if (problem != nullptr) {
                 unkeyTransmitter();
                 return;
@@ -1780,7 +1825,7 @@ void startTransmit()
     if (fmChannel.digital) {
         if (receiveOnly) {
             logDmrRefused("this channel is receive only", "Receive only");
-        } else if (roam::channel()) {
+        } else if (roam::channel() && !roamOther) {
             startRoamingCall();
         } else {
             startDigitalTransmit(channel);
@@ -1868,8 +1913,12 @@ void stopTransmit(const char *why)
     unkeyTransmitter();
     withBaseband([](auto &b) { b.setMicrophone(false); });
     transmitting = false;
-    // A reply may follow: the gap between overs counts from here.
-    roam::callHeard();
+    // A reply may follow: the gap between overs counts from here. A
+    // transmission goes out on the main side, not through roaming's
+    // repeater when roaming works for the other side.
+    if (!roamOther) {
+        roam::callHeard();
+    }
     power::release(power::AwakeReason::Transmit);
     showTransmitting(false);
     log::info("fm") << "transmit off (" << why << ") after " << (os::nowMs() - transmitStarted) / 100 / 10 << "."
@@ -2049,10 +2098,11 @@ Holds heldBy(os::Ticks now)
     side.replyTime = digital ? dmrRepeater && carrier && sideInbound().ours() : fmTail;
     Holds h;
     if (watch.on()) {
-        side.roamReading = !otherTuned && roam::readingStarting(SaveDmrCarrierMs);
+        const bool roamSide = otherTuned == roamOther;
+        side.roamReading = roamSide && roam::readingStarting(SaveDmrCarrierMs);
         // Roaming's noise reading waits until a carrier on the air has been
         // reported after the move; when one is due, the look lasts so long.
-        side.roamNoise = !otherTuned && digital && !carrierHeard &&
+        side.roamNoise = roamSide && digital && !carrierHeard &&
             now - movedAt < CarrierReportMs + FmPollMs && roam::noiseDue();
         h.stay = logic::watchStay(side, voiceSeen ? WatchVoiceMs : SaveDmrCarrierMs);
     }
@@ -2261,7 +2311,11 @@ void moveReceiver()
 void tuneOther()
 {
     otherTuned = true;
-    roam::watchingOther(true);
+    // Roaming hears nothing off its side; on it, it hears again once a call
+    // on the side left has ended below.
+    if (!roamOther) {
+        roam::watchingOther(true);
+    }
     setUpReceive(otherChannel, otherSquelch);
     const roam::Through t = otherThrough();
     fmChannel.receiveHz = t.receiveHz;
@@ -2269,6 +2323,9 @@ void tuneOther()
     dmrSettings.colourCode = t.colourCode;
     dmrRepeater = t.receiveHz != t.transmitHz;
     moveReceiver();
+    if (roamOther) {
+        roam::watchingOther(false);
+    }
     if (receiveRefusal != nullptr) {
         otherRefused = true;
         logOtherRefused();
@@ -2282,11 +2339,16 @@ void tuneOther()
 void tuneMain()
 {
     otherTuned = false;
+    if (roamOther) {
+        roam::watchingOther(true);
+    }
     setUpReceive(usedChannel, usedSquelch);
     roam::retune();
     moveReceiver();
     // Roaming hears again once a call on the other side has ended above.
-    roam::watchingOther(false);
+    if (!roamOther) {
+        roam::watchingOther(false);
+    }
 }
 
 // The receiver back on the main side, for something done there, with a
@@ -2387,8 +2449,10 @@ bool takeWatch(const UseChannel &u)
 bool watchStep(const Holds &h, os::Ticks now)
 {
     const bool usable = watchWanted && !otherRefused && channelUsed && chipsReady.load();
+    // Roaming for the other side works only with the receiver there: that
+    // side is never taken as heard alongside.
     if (!otherTuned) {
-        otherAlongside = usable && alongsideMain();
+        otherAlongside = usable && !roamOther && alongsideMain();
     }
     const bool runs = usable && !otherAlongside;
     if (runs != watch.on()) {
@@ -2513,7 +2577,7 @@ void leaveOther()
     watch.tuneTo(services::DualWatch::Side::Main, os::nowMs());
     leaveHeard();
     otherTuned = false;
-    roam::watchingOther(false);
+    roam::watchingOther(roamOther);
 }
 
 // The sides were swapped with the receiver on the other side, or hearing
@@ -2533,7 +2597,7 @@ bool keepSwapped(const Tuned &tuned)
         // The look and a hold for a reply go on.
         watch.relabel(services::DualWatch::Side::Main);
         otherTuned = false;
-        roam::watchingOther(false);
+        roam::watchingOther(roamOther);
         heardOther = false;
         callOther = false;
     } else {
@@ -2555,7 +2619,10 @@ void applyChannel(const UseChannel &u)
     // Sides swapped while the receiver is on the other side, or hears it
     // alongside: it may be tuned to the new main side already, and what it
     // hears there goes on.
-    const bool swapTuned = u.swapped && (otherAlongside || (otherTuned && receivesAlike(otherChannel, otherSquelch, u.channel, u.squelch)));
+    // A roaming other side is never taken as alongside while dual watch
+    // runs, for roaming to work there; for a swap it may still be.
+    const bool alongside = otherAlongside || (roamOther && !otherTuned && channelUsed && alongsideMain());
+    const bool swapTuned = u.swapped && (alongside || (otherTuned && receivesAlike(otherChannel, otherSquelch, u.channel, u.squelch)));
     const Tuned tuned = tunedNow();
     const services::CarrierHold mainHold = saveCarrier[0];
     const bool mainOthers = othersCall[0];
@@ -2573,12 +2640,34 @@ void applyChannel(const UseChannel &u)
         otherInbound = mainInbound;
     }
     const services::Channel &c = u.channel;
+    // Roaming works for the main side's channel, or with dual watch for the
+    // other side's when only that one roams. Roaming is told of its
+    // channel when that changes; the main side's set-up below tells it of
+    // the main side's.
+    const bool mainRoams = c.digital() && c.roaming;
+    const bool roamOtherNow = !mainRoams && watchWanted && otherChannel.digital() && otherChannel.roaming;
+    const bool roamMoved = roamOtherNow != roamOther;
+    roamOther = roamOtherNow;
+    // A swap kept as tuned leaves the receiver on the new main side.
+    if (roamMoved) {
+        roam::watchingOther((otherTuned && !swapTuned) != roamOther);
+    }
+    // On the other side, a repeater in use set anew needs the receiver
+    // tuned again: it leaves that side.
+    const bool roamTold = roamOther && (roamMoved || watchChanged || roam::newZoneWaiting());
+    if (roamTold) {
+        roam::useChannel(otherChannel, false, u.swapped);
+        roam::show(false);
+    } else if (roamMoved && !mainRoams) {
+        // Neither side roams now.
+        roam::useChannel(c, false, false);
+    }
     const bool alike = channelUsed && !roam::newZoneWaiting() && receivesAlike(usedChannel, usedSquelch, c, u.squelch);
     // A main side that receives alike needs no retune, and the receiver
     // stays where it is. When the other side changed, it comes back to the
     // main side as it was, which keeps its call and slot state; otherwise
     // the main side is set up whole below.
-    const bool stayOther = otherTuned && alike && !watchChanged && !mainRefused;
+    const bool stayOther = otherTuned && alike && !watchChanged && !mainRefused && !roamTold;
     if (otherTuned && alike && !stayOther) {
         toMain();
     } else if (otherTuned && !alike && !swapTuned) {
@@ -2609,7 +2698,9 @@ void applyChannel(const UseChannel &u)
     powerLevel = c.power;
     receiveOnly = c.receiveOnly;
     transmitPermit = c.transmitPermit;
-    roam::useChannel(c, u.chosen, u.swapped);
+    if (!roamOther) {
+        roam::useChannel(c, u.chosen, u.swapped);
+    }
     if (!swapTuned || !keepSwapped(tuned)) {
         receive();
     }
@@ -2617,6 +2708,38 @@ void applyChannel(const UseChannel &u)
         showReceiveRefused();
     }
     roam::show(false);
+}
+
+// The receiver on the side roaming works for, for a search or a repeater
+// asked for there; a channel change waiting comes first. False when the
+// other side, where roaming works, is not received now.
+bool toRoamingSide()
+{
+    if (channelAsked.take(channelTaken)) {
+        applyChannel(channelTaken);
+    }
+    if (!roamOther) {
+        toMain();
+        return true;
+    }
+    if (!otherTuned && watch.on()) {
+        // Just woken, the receiver settles before it moves.
+        while (listenPending && os::nowMs() - settlingSince < SaveSettleMs) {
+            os::sleepMs(5);
+        }
+        watch.tuneTo(services::DualWatch::Side::Other, os::nowMs());
+        tuneOther();
+        lookLogged = true;
+        if (otherTuned && fmChannel.digital) {
+            dropStaleReports(StaleMs);
+            carrierOnAir();
+        }
+    }
+    if (!otherTuned) {
+        log::info("roam") << "the other side, where roaming works, is not received now";
+        ui::post(ui::Notice{"Not roaming"});
+    }
+    return otherTuned;
 }
 
 // While the other side is heard, a channel change of the main side waits
@@ -2702,6 +2825,10 @@ void handle(Message &message)
                        dmrSettings = {};
                        transmitPermit = services::TransmitPermit::Always;
                        roam::leave();
+                       // Roaming takes a side again at the next channel set;
+                       // the receiver is on the main side.
+                       roamOther = false;
+                       roam::watchingOther(false);
                        fmChannel.receiveTone = receiveTone;
                        receive();
                    },
@@ -2775,6 +2902,10 @@ void handle(Message &message)
                        dmrSettings = {};
                        transmitPermit = services::TransmitPermit::Always;
                        roam::leave();
+                       // Roaming takes a side again at the next channel set;
+                       // the receiver is on the main side.
+                       roamOther = false;
+                       roam::watchingOther(false);
                        dmrSettings.colourCode = r.colourCode;
                        dmrSettings.slot = r.slot == 2 ? 2 : 1;
                        dmrRepeater = r.slot != 0;
@@ -2796,11 +2927,19 @@ void handle(Message &message)
                        ownIdOverride = o.id;
                        log::info("dmr") << "own ID " << o.id << (o.id == 0 ? " (the channel's)" : "");
                    },
-                   [](const RoamNow &) { roam::searchNow(); },
+                   [](const RoamNow &) {
+                       if (toRoamingSide()) {
+                           roam::searchNow();
+                       }
+                   },
                    [](const RoamAutomatic &r) { roam::setAutomatic(r.on); },
                    [](const RoamingSetup &r) { roam::setup(r.settings); },
                    [](const RoamStatus &) { roam::logStatus(); },
-                   [](const RoamUse &r) { roam::use(r.position); },
+                   [](const RoamUse &r) {
+                       if (toRoamingSide()) {
+                           roam::use(r.position);
+                       }
+                   },
                    [](const RoamForget &) { roam::forget(); },
                    [](const BatterySave &s) {
                        saver.setMode(s.mode);
@@ -2949,9 +3088,11 @@ void radioMain(void *)
         }
         // Roaming holds back for a call for this radio and for its own
         // transmission, not for a call for others.
-        if (call.active() || transmitting) {
+        // With roaming on the other side, only calls heard there count.
+        const bool roamCall = roamOther ? call.active() && otherTuned : call.active() || transmitting;
+        if (roamCall) {
             roam::callHeard();
-        } else if (callIgnored) {
+        } else if (callIgnored && (!roamOther || otherTuned)) {
             roam::otherCall();
         }
         roam::step();

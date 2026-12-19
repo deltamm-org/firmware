@@ -54,8 +54,8 @@ roaming::Listening listener;
 // A search runs; tuned off the repeater in use (a search or a check).
 bool searching = false;
 bool away = false;
-// The receiver is on the dual watch's other side: roaming hears nothing.
-// Since when.
+// The receiver is on the dual watch side roaming does not work for:
+// roaming hears nothing. Since when.
 bool otherSide = false;
 std::uint32_t otherSinceMs = 0;
 // The screen shows that no repeater answered.
@@ -812,7 +812,7 @@ void setup(const services::RoamingSettings &settings)
 void logStatus()
 {
     // The repeater in use's own frequency and colour code: the receiver may
-    // be on dual watch's other side.
+    // be on the other dual watch side.
     std::uint32_t hz = ownRepeater.receiveHz;
     std::uint8_t colourCode = ownRepeater.colourCode;
     if (site >= 0) {
