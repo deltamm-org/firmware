@@ -966,9 +966,17 @@ void channelBurst(const services::dmr::Event &e)
         return;
     }
     // Overs can follow each other without a terminator heard between
-    // them: a new caller or target is a new call.
-    if (call.active() && !call.same(lc->source, lc->destination)) {
-        endCall("ended");
+    // them: a new caller or target is a new call, unless it is the call's
+    // own caller misread within the over.
+    if (call.active()) {
+        bool other = false;
+        const logic::CallLink link =
+            logic::callLink(call.source(), call.destination(), lc->source, lc->destination, e.voice, forUs(*lc, other));
+        if (link == logic::CallLink::NewCall) {
+            endCall("ended");
+        } else if (link == logic::CallLink::Misread) {
+            log::debug("dmr") << "call from " << lc->source << " read as to " << lc->destination << ": not taken";
+        }
     }
     // A burst of the call in progress carries it on and ends a hold.
     if (call.active()) {

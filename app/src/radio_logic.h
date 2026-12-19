@@ -294,6 +294,31 @@ inline std::uint8_t verifiedSlot(std::uint8_t slot, bool inverted)
     return inverted && (slot == 1 || slot == 2) ? static_cast<std::uint8_t>(3 - slot) : slot;
 }
 
+/// What link control read while a DMR call is received says of that call.
+enum class CallLink : std::uint8_t
+{
+    Same,    // the call in progress
+    Misread, // the call's caller with a target not for this radio: the call goes on
+    NewCall, // another over: the call in progress ends
+};
+
+/// Link control from @p source to @p destination, @p embedded in voice or
+/// not (a header), for this radio or not (@p forUs), read while the call
+/// from @p callSource to @p callDestination is received. A caller does not
+/// change its target within an over, so link control embedded in its voice
+/// naming another target, not for this radio, is a misread one (seen on
+/// the air, one bit of the target wrong for a superframe or more), and the
+/// call goes on. A header, another caller, or a target for this radio is a
+/// new over.
+inline CallLink callLink(std::uint32_t callSource, std::uint32_t callDestination, std::uint32_t source,
+    std::uint32_t destination, bool embedded, bool forUs)
+{
+    if (source == callSource && destination == callDestination) {
+        return CallLink::Same;
+    }
+    return embedded && source == callSource && !forUs ? CallLink::Misread : CallLink::NewCall;
+}
+
 /// Where the reading of a DMR call not read yet stands on a side.
 struct CallReading
 {
