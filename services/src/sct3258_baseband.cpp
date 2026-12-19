@@ -72,6 +72,9 @@ constexpr std::uint8_t SlotFoundChannel2 = 0x04;
 constexpr std::uint8_t FrameVoice = 0x10;
 constexpr std::uint8_t FrameData = 0x00;
 constexpr std::uint8_t FrameTypeMask = 0x0F;
+// A received burst's property, bit 7: it came in slot 2 by the receiver's
+// numbering of a repeater's slots, which reports both slots' bursts.
+constexpr std::uint8_t FrameSlot2 = 0x80;
 
 // Analog mode byte: DCS high-pass on and 1.5 dB less at 3 kHz; the chip's
 // own tone generator, the compander and the emphasis skip stay off. Wide
@@ -500,6 +503,7 @@ bool Sct3258Baseband::toEvent(const drivers::baseband::Packet &p, dmr::Event &e)
     e.raw = property;
     e.voice = (property & FrameVoice) != 0;
     e.type = static_cast<dmr::DataType>(property & FrameTypeMask);
+    e.slot = (property & FrameSlot2) != 0 ? 2 : 1;
     e.length = static_cast<std::uint8_t>(have < dmr::Event::MaxData ? have : dmr::Event::MaxData);
     for (std::size_t i = 0; i < e.length; ++i) {
         e.data[i] = p.fields[at + 3 + i];

@@ -173,6 +173,24 @@ os::Ticks dmrBurstAt = 0;
 // channel's colour code.
 bool voiceSeen = false;
 os::Ticks voiceSince = 0;
+// A call's bursts numbered by a repeater's slot timing before it was
+// verified, by that number [0 slot 1, 1 slot 2]: the verified timing tells
+// whether they are the channel's.
+services::dmr::Event pendingBurst[2];
+bool burstPending[2] = {};
+// A repeater's slot timing verified only after this many reports without
+// may have its slots the other way round (seen by others on this receiver:
+// slots went wrong after hunts of 18 or more reports, never after 7 or
+// fewer); then a burst's slot is not trusted for that reception, and every
+// burst is taken as the channel's.
+constexpr int LongSlotHunt = 12;
+int slotHunt = 0;
+bool slotsTrusted = true;
+// The repeater's slot numbering was verified on this carrier. A lost sync
+// keeps it: the numbering stays right with the carrier until the baseband
+// looks for the channel's slot again, and no new verification comes
+// before that.
+bool slotsKnown = false;
 // What kept the receiver awake at the last step, for the status.
 const char *saveAwakeFor = nullptr;
 // At most this many events from before a sleep are dropped at the wake.
@@ -234,9 +252,12 @@ bool othersCall[2] = {};
 // When the receiver was last set up: with dual watch moving, timing and
 // bursts reported that soon after may still come from the side left.
 os::Ticks movedAt = 0;
-// The channel's slot carries only a repeater's idle fill: nothing for
-// this radio there.
+// The channel's slot carries a repeater's idle fill or a call's end:
+// nothing for this radio there now.
 bool slotIdle = false;
+// The repeater's other slot carries a call: for roaming, one for others,
+// as a call for others on the channel's slot is.
+bool otherSlotCall = false;
 // Dual watch moves between a DMR and an FM side (deferAnalog while one is
 // made) leave the baseband set for DMR on the FM side (analogPending)
 // until its squelch opens or it transmits. basebandDigital: the baseband
@@ -763,6 +784,16 @@ logic::InboundSlot &sideInbound()
     return otherTuned ? otherInbound : inbound;
 }
 
+// The repeater's slot numbering is verified afresh: a call's bursts wait
+// for it.
+void forgetSlots()
+{
+    burstPending[0] = burstPending[1] = false;
+    slotHunt = 0;
+    slotsTrusted = true;
+    slotsKnown = false;
+}
+
 // Nothing heard on the DMR reception yet: the carrier, the repeater's
 // timing and its inbound channel are reported afresh.
 void forgetHeard()
@@ -773,6 +804,8 @@ void forgetHeard()
     timingSeen = false;
     slotIdle = false;
     voiceSeen = false;
+    otherSlotCall = false;
+    forgetSlots();
     // Each side's slot state goes on over a dual watch move, as its
     // repeater's hang time is still the conversation's when the receiver
     // is back, unless it was away long enough to miss another over.
@@ -789,31 +822,38 @@ void forgetHeard()
 // The baseband reports a call's bursts again only once it looks afresh:
 // after the call's slot lost its sync, it stops and looks again at once,
 // so a call that goes on comes back within its hold. One that lost its
-// set-up gets it anew.
-void listenAfresh()
+// set-up gets it anew. True when the reception looks afresh.
+bool listenAfresh()
 {
-    withBaseband([](auto &b) {
+    bool afresh = false;
+    withBaseband([&afresh](auto &b) {
         if (!b.info().running) {
             return;
         }
         b.stopListening();
         if (b.listenAgain()) {
             log::debug("dmr") << "listening afresh after the lost sync";
+            afresh = true;
             return;
         }
         forgetHeard();
-        const bool setUp = b.setDigital(dmrSettings, fmChannel.receiveHz, dmrTransmitHz(), dmrRepeater);
-        log::warning("dmr") << "listening " << (setUp ? "set up anew" : "not restarted") << " after the lost sync";
+        afresh = b.setDigital(dmrSettings, fmChannel.receiveHz, dmrTransmitHz(), dmrRepeater);
+        log::warning("dmr") << "listening " << (afresh ? "set up anew" : "not restarted") << " after the lost sync";
     });
     digitalSince = os::nowMs();
+    return afresh;
 }
 
 // The fresh look a lost sync asked for, if one is due.
 void listenAfreshIfDue()
 {
+    // Looking afresh, the baseband numbers the slots afresh too, maybe the
+    // other way round until verified.
     if (listenAfreshDue) {
         listenAfreshDue = false;
-        listenAfresh();
+        if (listenAfresh()) {
+            forgetSlots();
+        }
     }
 }
 
@@ -886,6 +926,108 @@ void receive()
     fmTail = false;
 }
 
+// A burst on the channel's slot.
+void channelBurst(const services::dmr::Event &e)
+{
+    using services::dmr::DataType;
+    // The repeater's idle fill on the channel's slot, or a call's end in
+    // its hang time: no call there now. Before the slot numbering is
+    // verified a burst may be the other slot's.
+    if (e.colourCode == dmrSettings.colourCode) {
+        slotIdle = slotsKnown && !e.voice && (e.type == DataType::Idle || e.type == DataType::TerminatorWithLc);
+        if (e.voice && !voiceSeen) {
+            voiceSeen = true;
+            voiceSince = os::nowMs();
+        }
+    }
+    // Anything but the repeater's idle fill and a call's end is someone
+    // on the air, decoded or not: our hang time is over. A burst with
+    // another colour code is not the repeater's, or not read right.
+    if (slotsKnown && e.colourCode == dmrSettings.colourCode &&
+        (e.voice || (e.type != DataType::Idle && e.type != DataType::TerminatorWithLc))) {
+        sideInbound().otherCallHeard();
+    }
+    const bool lcBurst = e.voice || e.type == DataType::VoiceLcHeader || e.type == DataType::TerminatorWithLc;
+    const auto lc = lcBurst ? services::dmr::FullLc::decode(e.payload()) : std::nullopt;
+    // Only the channel's colour code carries calls for us; a weak
+    // burst can also come with a wrong one.
+    if (!lc || e.colourCode != dmrSettings.colourCode) {
+        return;
+    }
+    if (!e.voice && e.type == DataType::TerminatorWithLc) {
+        // The hang time after a call for us is kept for our reply, and
+        // for the conversation on the other side.
+        if (call.active()) {
+            sideInbound().ourCallEnded(logic::replyTo(*lc));
+        }
+        endCall("ended");
+        return;
+    }
+    // Other link control (talker alias, position) carries no caller.
+    if (!lc->groupCall() && !lc->privateCall()) {
+        return;
+    }
+    // Overs can follow each other without a terminator heard between
+    // them: a new caller or target is a new call.
+    if (call.active() && !call.same(lc->source, lc->destination)) {
+        endCall("ended");
+    }
+    // A burst of the call in progress carries it on and ends a hold.
+    if (call.active()) {
+        const os::Ticks gap = call.heldMs(os::nowMs());
+        if (call.heard()) {
+            logCallGap("back after being held for ", gap);
+        }
+        return;
+    }
+    bool other = false;
+    if (!forUs(*lc, other)) {
+        if (!callIgnored) {
+            callIgnored = true;
+            othersCall[otherTuned ? 1 : 0] = true;
+            log::info("dmr") << "call from " << lc->source << " to " << lc->destination << ": not for us";
+        }
+        return;
+    }
+    callOther = other && !otherTuned;
+    call.start(lc->source, lc->destination, os::nowMs());
+    log::info("dmr") << (lc->groupCall() ? "group call" : lc->privateCall() ? "private call"
+                                                                            : "call")
+                     << " from "
+                     << lc->source << " to " << lc->destination << ", colour code " << e.colourCode
+                     << (lc->emergency() ? ", emergency" : "") << (other ? ", other side" : "");
+    ui::post(ui::DmrCall{true, lc->groupCall(), lc->source, lc->destination, other});
+    setSpeaker(true);
+}
+
+// A burst of the repeater's other slot: a call there goes on until its
+// end or the slot's idle fill.
+void otherSlotBurst(const services::dmr::Event &e)
+{
+    using services::dmr::DataType;
+    otherSlotCall = e.voice || (e.type != DataType::Idle && e.type != DataType::TerminatorWithLc);
+}
+
+// A repeater's slot timing is verified: the call bursts that came before,
+// numbered then, are taken if they were the channel's slot's, or all if
+// the slots are not trusted.
+void takePendingBursts(bool inverted)
+{
+    for (std::uint8_t i = 0; i < 2; ++i) {
+        if (!burstPending[i]) {
+            continue;
+        }
+        burstPending[i] = false;
+        const std::uint8_t slot = logic::verifiedSlot(static_cast<std::uint8_t>(i + 1), inverted);
+        if (!slotsTrusted ||
+            logic::burstSlot(dmrRepeater, true, slot, dmrSettings.slot) == logic::BurstSlot::Channel) {
+            channelBurst(pendingBurst[i]);
+        } else {
+            otherSlotBurst(pendingBurst[i]);
+        }
+    }
+}
+
 void onDmrEvent(const services::dmr::Event &e)
 {
     using Kind = services::dmr::Event::Kind;
@@ -893,9 +1035,9 @@ void onDmrEvent(const services::dmr::Event &e)
     switch (e.kind) {
     case Kind::SlotFound:
         roam::slotTiming();
-        // Before the timing is verified, the slot numbers may still be the
-        // wrong way round.
-        if (e.baseStation && (timingFound || e.verified) && e.nextSlot == dmrSettings.slot) {
+        // Before the slot numbering is verified, the slot numbers may still
+        // be the wrong way round.
+        if (e.baseStation && (slotsKnown || e.verified) && e.nextSlot == dmrSettings.slot) {
             sideInbound().report(e.inboundBusy);
         }
         if (lookLogged) {
@@ -903,8 +1045,15 @@ void onDmrEvent(const services::dmr::Event &e)
                               << (e.verified ? ", verified" : "") << (e.inverted ? ", inverted" : "")
                               << (e.inboundBusy ? ", busy" : "") << ", next slot " << e.nextSlot;
         }
+        if (!slotsKnown && !e.verified && slotHunt < LongSlotHunt) {
+            ++slotHunt;
+        }
         if (!timingFound && e.verified) {
             timingFound = true;
+            if (!slotsKnown) {
+                slotsKnown = true;
+                slotsTrusted = slotHunt < LongSlotHunt;
+            }
             updateActivity();
             const int dbm = fm->status().rssiDbm;
             roam::level(dbm);
@@ -912,6 +1061,7 @@ void onDmrEvent(const services::dmr::Event &e)
                 log::info("dmr") << (e.baseStation ? "repeater" : "direct") << " timing found, " << dbm << " dBm"
                                  << (e.inboundBusy ? ", inbound busy" : "");
             }
+            takePendingBursts(e.inverted);
         } else if (!timingFound && !timingSeen) {
             timingSeen = true;
             if (lookLogged) {
@@ -921,19 +1071,12 @@ void onDmrEvent(const services::dmr::Event &e)
         break;
     case Kind::Burst: {
         burstColourCode = e.colourCode;
-        // The repeater's idle fill on the channel's slot: no call there.
-        // Until the slot numbering is verified a burst may be the other
-        // slot's, whose idle fill says nothing of the channel's slot.
-        if (e.colourCode == dmrSettings.colourCode) {
-            slotIdle = timingFound && !e.voice && e.type == DataType::Idle;
-            if (e.voice && !voiceSeen) {
-                voiceSeen = true;
-                voiceSince = os::nowMs();
-            }
-        }
-        roam::burst(e.colourCode, e.voice || e.type != DataType::Idle, fm->status().rssiDbm);
-        const bool lcBurst = e.voice || e.type == DataType::VoiceLcHeader || e.type == DataType::TerminatorWithLc;
-        const auto lc = lcBurst ? services::dmr::FullLc::decode(e.payload()) : std::nullopt;
+        const logic::BurstSlot where =
+            logic::burstSlot(dmrRepeater && slotsTrusted, slotsKnown, e.slot, dmrSettings.slot);
+        // Roaming hears the repeater in every burst; a call's counts once it
+        // is known to be on the channel's slot.
+        roam::burst(e.colourCode, (e.voice || e.type != DataType::Idle) && where == logic::BurstSlot::Channel,
+            fm->status().rssiDbm);
         // Idle bursts repeat the same fill; the first of each transmission
         // is enough for the log.
         if (e.type != DataType::Idle || (!idleLogged && lookLogged)) {
@@ -945,63 +1088,23 @@ void onDmrEvent(const services::dmr::Event &e)
             log::debug("dmr") << "burst " << lib::hex(e.raw, 2) << ", colour code " << e.colourCode << ", "
                               << fm->status().rssiDbm << " dBm: " << bytes.view();
         }
-        // Anything but the repeater's idle fill and a call's end is someone
-        // on the air, decoded or not: our hang time is over. A burst with
-        // another colour code is not the repeater's, or not read right, and
-        // one before the slot numbering is verified may be the other slot's.
-        if (timingFound && e.colourCode == dmrSettings.colourCode &&
-            (e.voice || (e.type != DataType::Idle && e.type != DataType::TerminatorWithLc))) {
-            sideInbound().otherCallHeard();
-        }
-        // Only the channel's colour code carries calls for us; a weak
-        // burst can also come with a wrong one.
-        if (!lc || e.colourCode != dmrSettings.colourCode) {
+        // A repeater's other slot carries nothing of the channel's: neither
+        // its calls, nor their ends, nor its idle fill. A call's burst whose
+        // slot is not known yet waits for the verified timing.
+        switch (where) {
+        case logic::BurstSlot::Channel:
+            channelBurst(e);
             break;
-        }
-        if (!e.voice && e.type == DataType::TerminatorWithLc) {
-            // The hang time after a call for us is kept for our reply, and
-            // for the conversation on the other side.
-            if (call.active()) {
-                sideInbound().ourCallEnded(logic::replyTo(*lc));
-            }
-            endCall("ended");
-            break;
-        }
-        // Other link control (talker alias, position) carries no caller.
-        if (!lc->groupCall() && !lc->privateCall()) {
-            break;
-        }
-        // Overs can follow each other without a terminator heard between
-        // them: a new caller or target is a new call.
-        if (call.active() && !call.same(lc->source, lc->destination)) {
-            endCall("ended");
-        }
-        // A burst of the call in progress carries it on and ends a hold.
-        if (call.active()) {
-            const os::Ticks gap = call.heldMs(os::nowMs());
-            if (call.heard()) {
-                logCallGap("back after being held for ", gap);
+        case logic::BurstSlot::Pending:
+            if (e.voice || e.type == DataType::VoiceLcHeader || e.type == DataType::TerminatorWithLc) {
+                pendingBurst[e.slot - 1] = e;
+                burstPending[e.slot - 1] = true;
             }
             break;
-        }
-        bool other = false;
-        if (!forUs(*lc, other)) {
-            if (!callIgnored) {
-                callIgnored = true;
-                othersCall[otherTuned ? 1 : 0] = true;
-                log::info("dmr") << "call from " << lc->source << " to " << lc->destination << ": not for us";
-            }
+        case logic::BurstSlot::Other:
+            otherSlotBurst(e);
             break;
         }
-        callOther = other && !otherTuned;
-        call.start(lc->source, lc->destination, os::nowMs());
-        log::info("dmr") << (lc->groupCall() ? "group call" : lc->privateCall() ? "private call"
-                                                                                : "call")
-                         << " from "
-                         << lc->source << " to " << lc->destination << ", colour code " << e.colourCode
-                         << (lc->emergency() ? ", emergency" : "") << (other ? ", other side" : "");
-        ui::post(ui::DmrCall{true, lc->groupCall(), lc->source, lc->destination, other});
-        setSpeaker(true);
         break;
     }
     case Kind::SyncLost: {
@@ -1023,18 +1126,27 @@ void onDmrEvent(const services::dmr::Event &e)
             // after a call of ours goes on until another over or the
             // carrier's end.
             sideInbound().retuned();
+        } else {
+            otherSlotCall = false;
         }
         if (callHeard && ownSlot) {
             holdCall();
             listenAfreshDue = true;
             break;
         }
-        // A slot without a call: its timing is searched for again.
-        withBaseband([&e](auto &b) {
-            if (!b.searchSlot(e.slot)) {
+        // A slot without a call: its timing is searched for again. A search
+        // of the channel's slot numbers the slots afresh, maybe the other
+        // way round until verified.
+        bool searched = false;
+        withBaseband([&e, &searched](auto &b) {
+            searched = b.searchSlot(e.slot);
+            if (!searched) {
                 log::debug("dmr") << "slot " << e.slot << " search not taken";
             }
         });
+        if (searched && ownSlot) {
+            forgetSlots();
+        }
         break;
     }
     case Kind::CarrierFound:
@@ -3098,7 +3210,7 @@ void radioMain(void *)
         const bool roamCall = roamOther ? call.active() && otherTuned : call.active() || transmitting;
         if (roamCall) {
             roam::callHeard();
-        } else if (callIgnored && (!roamOther || otherTuned)) {
+        } else if ((callIgnored || otherSlotCall) && (!roamOther || otherTuned)) {
             roam::otherCall();
         }
         roam::step(watch.on());
