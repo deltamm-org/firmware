@@ -162,16 +162,26 @@ public:
     /// Waits up to @p timeoutMs for the next packet from the chip.
     bool receive(Packet &out, unsigned timeoutMs);
 
+    /// How long a request waits for the chip's reply by default.
+    static constexpr unsigned ReplyMs = 100;
+
+    /// Tells whether @p reply answers the packet of @p fields sent; one that
+    /// does not is a late answer to an earlier packet.
+    using ReplyCheck = bool (*)(const Packet &reply, std::span<const std::uint8_t> fields);
+
     /// Sends a packet and waits for the chip's reply to it. Reports that
-    /// arrive meanwhile are kept for nextReport().
-    bool request(std::uint8_t type, std::span<const std::uint8_t> fields, Packet &reply, unsigned timeoutMs = 100);
+    /// arrive meanwhile are kept for nextReport(). With @p isAnswer, other
+    /// replies are dropped as late ones to earlier packets, and the wait
+    /// goes on.
+    bool request(std::uint8_t type, std::span<const std::uint8_t> fields, Packet &reply, unsigned timeoutMs = ReplyMs,
+        ReplyCheck isAnswer = nullptr);
 
     /// A query field (QueryProduct...) as text; false if not answered.
     bool queryText(std::uint8_t field, char *text, std::size_t capacity);
 
     /// Sends a control field and checks the chip's answer: the same field
     /// with status 0. Returns the status, or -1 without an answer.
-    int control(std::span<const std::uint8_t> fields, unsigned timeoutMs = 100);
+    int control(std::span<const std::uint8_t> fields, unsigned timeoutMs = ReplyMs);
     /// Puts the chip into its idle with the codec powered down. The next
     /// packet sent to it wakes it first. The chip answers only once woken,
     /// so this cannot tell whether it was taken: always true.
@@ -181,7 +191,7 @@ public:
     bool wake();
     bool resting() const { return m_resting; }
     /// As control(), in a packet of @p type (TypeDmr for DMR fields).
-    int control(std::uint8_t type, std::span<const std::uint8_t> fields, unsigned timeoutMs = 100);
+    int control(std::uint8_t type, std::span<const std::uint8_t> fields, unsigned timeoutMs = ReplyMs);
 
     /// Writes one external codec register through the chip (page, register,
     /// value). The chip passes the fields (a zero, page, register, value, two
