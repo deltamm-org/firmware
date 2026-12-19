@@ -449,6 +449,28 @@ TEST_CASE("a DMR call not read yet keeps the side while its embedded link contro
     CHECK_FALSE(callReadable(direct, VerifyMs, ReadMs));
 }
 
+TEST_CASE("link control within a received call: a caller keeps its target within an over")
+{
+    using dmm::app::radio::logic::CallLink;
+    using dmm::app::radio::logic::callLink;
+    constexpr std::uint32_t Caller = 1234567;
+    constexpr std::uint32_t Group = 91;
+    // One bit of the target wrong.
+    constexpr std::uint32_t Misread = Group | 0x200000;
+    // The call in progress, in voice or a header.
+    CHECK(callLink(Caller, Group, Caller, Group, true, true) == CallLink::Same);
+    CHECK(callLink(Caller, Group, Caller, Group, false, true) == CallLink::Same);
+    // Its caller with a target not for this radio, in voice: misread.
+    CHECK(callLink(Caller, Group, Caller, Misread, true, false) == CallLink::Misread);
+    // The same in a header: a new over.
+    CHECK(callLink(Caller, Group, Caller, Misread, false, false) == CallLink::NewCall);
+    // Its caller with another target for this radio: a new over.
+    CHECK(callLink(Caller, Group, Caller, 244, true, true) == CallLink::NewCall);
+    // Another caller, for this radio or not: a new over.
+    CHECK(callLink(Caller, Group, 7654321, Group, true, true) == CallLink::NewCall);
+    CHECK(callLink(Caller, Group, 7654321, Misread, true, false) == CallLink::NewCall);
+}
+
 TEST_CASE("a search under dual watch looks at the other side after two checks, or after a long one")
 {
     using dmm::app::radio::logic::lookAfterCheck;
