@@ -150,12 +150,12 @@ constexpr os::Ticks SaveHoldMs = 2200;
 // voice superframe, for the slot timing to be found.
 constexpr os::Ticks SaveFmCarrierMs = 2200;
 constexpr os::Ticks SaveDmrCarrierMs = 720;
-// Dual watch keeps the receiver this long on a DMR side's voice whose call
-// is not known yet, from the first voice burst: a call joined after its
-// start is read from its embedded header, spread over a superframe's
-// bursts, and one lost to noise or to a burst missed while settling takes
-// another; four superframes leave room for that.
-constexpr os::Ticks WatchVoiceMs = 1440;
+// Dual watch keeps the receiver this long on a DMR side's call not read
+// yet, from its slot timing: a call joined after its start is read from
+// the link control embedded in its voice, which came 0.10-0.46 s after a
+// repeater's verified slot timing (measured), and one lost to a bit error
+// takes another superframe.
+constexpr os::Ticks LateEntryMs = 820;
 // One for each dual watch side [0 main, 1 other], so that a carrier that
 // goes on while the receiver looks at the other side is the same one when
 // it comes back, not a new one that holds it again.
@@ -169,10 +169,9 @@ constexpr os::Ticks DmrBurstRepeatMs = DmrFrameMs / 2;
 bool dmrBurstSeen = false;
 os::Ticks dmrBurstFrom = 0;
 os::Ticks dmrBurstAt = 0;
-// The first voice burst heard since the receiver was set up, on the
-// channel's colour code.
-bool voiceSeen = false;
-os::Ticks voiceSince = 0;
+// When the slot timing was first seen, and verified, in this reception.
+os::Ticks timingSeenAt = 0;
+os::Ticks timingVerifiedAt = 0;
 // A call's bursts numbered by a repeater's slot timing before it was
 // verified, by that number [0 slot 1, 1 slot 2]: the verified timing tells
 // whether they are the channel's.
@@ -803,7 +802,6 @@ void forgetHeard()
     updateActivity();
     timingSeen = false;
     slotIdle = false;
-    voiceSeen = false;
     otherSlotCall = false;
     forgetSlots();
     // Each side's slot state goes on over a dual watch move, as its
@@ -935,10 +933,6 @@ void channelBurst(const services::dmr::Event &e)
     // verified a burst may be the other slot's.
     if (e.colourCode == dmrSettings.colourCode) {
         slotIdle = slotsKnown && !e.voice && (e.type == DataType::Idle || e.type == DataType::TerminatorWithLc);
-        if (e.voice && !voiceSeen) {
-            voiceSeen = true;
-            voiceSince = os::nowMs();
-        }
     }
     // Anything but the repeater's idle fill and a call's end is someone
     // on the air, decoded or not: our hang time is over. A burst with
@@ -1054,6 +1048,10 @@ void onDmrEvent(const services::dmr::Event &e)
                 slotsKnown = true;
                 slotsTrusted = slotHunt < LongSlotHunt;
             }
+            timingVerifiedAt = os::nowMs();
+            if (!timingSeen) {
+                timingSeenAt = timingVerifiedAt;
+            }
             updateActivity();
             const int dbm = fm->status().rssiDbm;
             roam::level(dbm);
@@ -1064,6 +1062,7 @@ void onDmrEvent(const services::dmr::Event &e)
             takePendingBursts(e.inverted);
         } else if (!timingFound && !timingSeen) {
             timingSeen = true;
+            timingSeenAt = os::nowMs();
             if (lookLogged) {
                 log::info("dmr") << (e.baseStation ? "repeater" : "direct") << " timing seen, not yet verified";
             }
@@ -2192,11 +2191,19 @@ Holds heldBy(os::Ticks now)
     side.speaker = speakerOpen;
     side.call = call.active();
     side.carrierHolds = carrierHolds;
-    side.traffic = (timingSeen || timingFound) && carrier;
+    // A call on the slot not read yet, as one that began while the
+    // receiver was away, is read from its voice: nothing is reported of
+    // the slot until then.
+    logic::CallReading reading;
+    reading.repeater = dmrRepeater;
+    reading.seen = timingSeen || timingFound;
+    reading.verified = timingFound;
+    reading.lookMs = now - settlingSince;
+    reading.timingMs = now - (timingFound ? timingVerifiedAt : timingSeenAt);
+    side.traffic = carrier && logic::callReadable(reading, SaveDmrCarrierMs, LateEntryMs);
     side.notForUs = callIgnored || others || slotIdle ||
         (burstColourCode != NoColourCode && burstColourCode != dmrSettings.colourCode);
     side.rising = rising;
-    side.sinceMs = now - (voiceSeen ? voiceSince : settlingSince);
     // The conversation on a side keeps the receiver between its overs. On
     // DMR through the repeater's hang time after a call of ours: a call is
     // known only from its start, and the carrier goes on with no gap
@@ -2217,7 +2224,7 @@ Holds heldBy(os::Ticks now)
         // reported after the move; when one is due, the look lasts so long.
         side.roamNoise = roamSide && digital && !carrierHeard &&
             now - movedAt < CarrierReportMs + FmPollMs && roam::noiseDue();
-        h.stay = logic::watchStay(side, voiceSeen ? WatchVoiceMs : SaveDmrCarrierMs);
+        h.stay = logic::watchStay(side);
     }
     if (speakerOpen) {
         h.awake = "speaker";
