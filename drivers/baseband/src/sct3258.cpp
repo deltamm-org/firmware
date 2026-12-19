@@ -282,7 +282,8 @@ bool Sct3258::request(std::uint8_t type, std::span<const std::uint8_t> fields, P
     m_parser.reset();
     send(type, fields);
     // Reports may come before the reply, and so may an earlier packet's
-    // late answer; each restarts the wait, a bounded number of times.
+    // late answer, as a rested chip's to the rest; each restarts the wait, a
+    // bounded number of times.
     m_wait = {};
     for (int i = 0; i < MaxStalePackets; ++i) {
         if (!receive(reply, timeoutMs)) {
@@ -387,7 +388,8 @@ bool Sct3258::wake()
     m_resting = false;
     // A resting chip is woken before anything else is sent to it. Awake,
     // it answers the rest first, then the wake: the second answer is
-    // taken here, so it cannot pass for the next command's.
+    // taken here when it comes soon, and dropped by the next request when
+    // it comes later.
     const std::uint8_t normal[] = {ChipLowPower, LowPowerNormal};
     const bool woke = control(normal) == 0;
     Packet late;

@@ -373,3 +373,32 @@ TEST_CASE("a resting chip is woken before the next packet")
     CHECK(chip.packets[1] == std::vector<std::uint8_t>{0x00, 0x15, 0x00});
     CHECK(chip.packets[2] == std::vector<std::uint8_t>{0x00, 0x19, 0x01});
 }
+
+TEST_CASE("a woken chip's late answer to the wake does not pass for the next packet's")
+{
+    FakeSct3258 chip;
+    auto wait = [&chip](unsigned us) { chip.wait(us); };
+    Sct3258 sct(chip, wait);
+    std::uint8_t ack = 0;
+    REQUIRE(sct.boot(Blob, ack) == Sct3258::BootResult::Ready);
+    chip.restAnswersOnWake = true;
+    chip.inOrder = true;
+    const std::uint8_t carrier[] = {Sct3258::CarrierReady, 0};
+
+    // The wake's answer soon after the rest's: the wake takes both.
+    chip.wakeLateUs = 5'000;
+    REQUIRE(sct.rest());
+    REQUIRE(sct.wake());
+    CHECK(sct.codecWrite(0, 0x2A, 0x30));
+    CHECK(sct.control(carrier) == 0);
+
+    // Later than the wake waits: the codec command after it still takes
+    // its own answer, and so does each packet after.
+    chip.wakeLateUs = 50'000;
+    REQUIRE(sct.rest());
+    REQUIRE(sct.wake());
+    CHECK(sct.codecWrite(0, 0x2A, 0x30));
+    CHECK(sct.control(carrier) == 0);
+    CHECK(sct.control(carrier) == 0);
+    CHECK(sct.refusedInRow() == 0);
+}
