@@ -25,10 +25,13 @@ constexpr std::uint8_t ProcessAnalog = Sct3258::ProcessAnalog;
 // reverse channel (repeaters work with it too), no voice delay; four good
 // access channel bursts before the slot counts as verified, so one burst
 // misread from noise cannot lock a wrong slot timing; three repeated LC
-// headers; every CSBK and idle burst reported (beacons are idle bursts).
-// Bit 6 of the second and fourth bytes and bit 3 of the last byte are set
-// too.
-constexpr std::uint8_t CallOptions[] = {Sct3258::DmrCallOption, 0x41, 0x40, 0x43, 0x4C, 0x08};
+// headers; every CSBK and idle burst reported (beacons are idle bursts),
+// and every LC header, also one the same as the last: otherwise an over
+// with the caller and target of the one before loses its header. That is
+// bit 0 of the fourth byte, measured: bit 1 repeats instead each
+// terminator through a repeater's hang time. Bit 6 of the second and
+// fourth bytes and bit 3 of the last byte are set too.
+constexpr std::uint8_t CallOptions[] = {Sct3258::DmrCallOption, 0x41, 0x40, 0x43, 0x4D, 0x08};
 // How long the chip may take to switch between receive and transmit.
 constexpr unsigned SwitchMs = 500;
 // The first frame after the switch to transmit: how often it is handed
