@@ -209,8 +209,8 @@ struct SideHeard
     /// A carrier's window runs: one heard anew there, which may be for
     /// this radio.
     bool carrierHolds = false;
-    /// DMR slot timing under a carrier, and nothing yet known of what the
-    /// slot carries.
+    /// DMR slot timing under a carrier, with a call on the channel's slot
+    /// not read yet that can still be read: see callReadable().
     bool traffic = false;
     /// The DMR heard is not for this radio: a call for others, now or
     /// earlier under the same carrier; the repeater's idle fill or a
@@ -228,17 +228,11 @@ struct SideHeard
     /// time after a call of ours, where only a reply's start tells whom it
     /// is for; on FM the repeater's tail after an over.
     bool replyTime = false;
-    /// Since the receiver came to the side, or since the first voice burst
-    /// it heard there.
-    std::uint32_t sinceMs = 0;
 };
 
 /// What keeps dual watch's receiver on its side now, for the status; nullptr
-/// for nothing, and it may move on. DMR traffic not known yet keeps it
-/// there for @p trafficMs from when it came, or from the first voice burst
-/// heard: a call that began while it was away is read from its embedded
-/// header, which takes a voice superframe or more.
-inline const char *watchStay(const SideHeard &s, std::uint32_t trafficMs)
+/// for nothing, and it may move on.
+inline const char *watchStay(const SideHeard &s)
 {
     const bool notForUs = s.digital && s.notForUs;
     if (s.speaker) {
@@ -253,7 +247,7 @@ inline const char *watchStay(const SideHeard &s, std::uint32_t trafficMs)
     if (s.carrierHolds && !notForUs) {
         return "carrier";
     }
-    if (s.digital && s.traffic && !notForUs && s.sinceMs < trafficMs) {
+    if (s.digital && s.traffic && !notForUs) {
         return "DMR traffic";
     }
     if (s.digital && s.roamReading) {
@@ -298,6 +292,33 @@ inline BurstSlot burstSlot(bool repeater, bool verified, std::uint8_t slot, std:
 inline std::uint8_t verifiedSlot(std::uint8_t slot, bool inverted)
 {
     return inverted && (slot == 1 || slot == 2) ? static_cast<std::uint8_t>(3 - slot) : slot;
+}
+
+/// Where the reading of a DMR call not read yet stands on a side.
+struct CallReading
+{
+    bool repeater = false;
+    /// Slot timing seen, verified or not.
+    bool seen = false;
+    /// The slot timing verified.
+    bool verified = false;
+    /// Since the receiver came to the side.
+    std::uint32_t lookMs = 0;
+    /// Since the slot timing was verified, or seen on a direct channel.
+    std::uint32_t timingMs = 0;
+};
+
+/// Whether a call not read yet can still be read: a call joined after its
+/// start is read from the link control embedded in its voice, which takes
+/// up to @p readMs from the slot timing; through a repeater only from its
+/// verified timing, when a burst's slot is known, which takes up to
+/// @p verifyMs from the receiver's coming.
+inline bool callReadable(const CallReading &r, std::uint32_t verifyMs, std::uint32_t readMs)
+{
+    if (r.verified || (r.seen && !r.repeater)) {
+        return r.timingMs < readMs;
+    }
+    return r.seen && r.lookMs < verifyMs;
 }
 
 /// Checks of other repeaters a search makes in a row while dual watch

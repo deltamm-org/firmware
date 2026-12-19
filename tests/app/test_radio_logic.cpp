@@ -331,9 +331,8 @@ TEST_CASE("dual watch stays on a side for what may be for this radio, and moves 
 {
     using dmm::app::radio::logic::SideHeard;
     using dmm::app::radio::logic::watchStay;
-    constexpr std::uint32_t TrafficMs = 720;
     auto stay = [](const SideHeard &s) {
-        const char *why = watchStay(s, TrafficMs);
+        const char *why = watchStay(s);
         return std::string(why != nullptr ? why : "");
     };
     SideHeard fm;
@@ -351,18 +350,16 @@ TEST_CASE("dual watch stays on a side for what may be for this radio, and moves 
 
     SideHeard dmr;
     dmr.digital = true;
-    // Traffic not known yet: for a while from the arrival, to read its
-    // call.
+    // A call not read yet, while it can still be read.
     dmr.traffic = true;
-    dmr.sinceMs = 0;
     CHECK(stay(dmr) == "DMR traffic");
-    dmr.sinceMs = TrafficMs - 1;
-    CHECK(stay(dmr) == "DMR traffic");
-    dmr.sinceMs = TrafficMs;
+    dmr.notForUs = true;
+    CHECK(stay(dmr).empty());
+    dmr.notForUs = false;
+    dmr.traffic = false;
     CHECK(stay(dmr).empty());
     // A new carrier holds for its window, unless what it carries is not
     // for this radio.
-    dmr.sinceMs = 0;
     dmr.carrierHolds = true;
     CHECK(stay(dmr) == "carrier");
     dmr.notForUs = true;
@@ -376,7 +373,6 @@ TEST_CASE("dual watch stays on a side for what may be for this radio, and moves 
     SideHeard reading;
     reading.digital = true;
     reading.notForUs = true;
-    reading.sinceMs = TrafficMs;
     reading.roamReading = true;
     CHECK(stay(reading) == "roaming reading");
     // Roaming's noise reading, on a channel with nothing heard.
@@ -418,6 +414,39 @@ TEST_CASE("a repeater's bursts count for the channel's slot only, once the slot 
     CHECK(verifiedSlot(2, false) == 2);
     CHECK(verifiedSlot(1, true) == 2);
     CHECK(verifiedSlot(2, true) == 1);
+}
+
+TEST_CASE("a DMR call not read yet keeps the side while its embedded link control can still come")
+{
+    using dmm::app::radio::logic::callReadable;
+    using dmm::app::radio::logic::CallReading;
+    constexpr std::uint32_t VerifyMs = 720;
+    constexpr std::uint32_t ReadMs = 820;
+    CallReading r;
+    r.repeater = true;
+    // Nothing seen: nothing to read.
+    CHECK_FALSE(callReadable(r, VerifyMs, ReadMs));
+    // Through a repeater, while the timing may still be verified.
+    r.seen = true;
+    r.lookMs = VerifyMs - 1;
+    CHECK(callReadable(r, VerifyMs, ReadMs));
+    r.lookMs = VerifyMs;
+    CHECK_FALSE(callReadable(r, VerifyMs, ReadMs));
+    // Verified: from then on, however long the look has been.
+    r.verified = true;
+    r.lookMs = 5000;
+    r.timingMs = ReadMs - 1;
+    CHECK(callReadable(r, VerifyMs, ReadMs));
+    r.timingMs = ReadMs;
+    CHECK_FALSE(callReadable(r, VerifyMs, ReadMs));
+    // Direct, from the timing seen.
+    CallReading direct;
+    direct.seen = true;
+    direct.lookMs = 5000;
+    direct.timingMs = ReadMs - 1;
+    CHECK(callReadable(direct, VerifyMs, ReadMs));
+    direct.timingMs = ReadMs;
+    CHECK_FALSE(callReadable(direct, VerifyMs, ReadMs));
 }
 
 TEST_CASE("a search under dual watch looks at the other side after two checks, or after a long one")
