@@ -131,3 +131,23 @@ TEST_CASE("gps schedule: switching the GPS off powers it down")
     CHECK(run.until(S, S) == std::pair{Action::PowerOff, S});
     CHECK(run.until(2 * S, 60 * Min).first == Action::None);
 }
+
+TEST_CASE("gps schedule: settling only between a start's fix and its sleep")
+{
+    GpsSchedule s;
+    s.setPowerSave(true);
+    s.setNeed(Client::Clock, 30 * Min);
+    s.setEnabled(true);
+    Run run{s};
+    run.until(0, 0);
+    CHECK_FALSE(s.settling());
+    s.fix(40 * S);
+    CHECK(s.settling());
+    // Kept on: a silence still needs a restart.
+    s.setNeed(Client::Screen, 1);
+    CHECK_FALSE(s.settling());
+    s.setNeed(Client::Screen, 0);
+    CHECK(run.until(41 * S, 60 * S) == std::pair{Action::PowerOff, 50 * S});
+    CHECK(run.until(51 * S, 60 * Min).first == Action::PowerOn);
+    CHECK_FALSE(s.settling());
+}

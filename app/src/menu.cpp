@@ -93,7 +93,7 @@ constexpr Fixed SquelchModes[] = {{static_cast<std::int32_t>(services::SquelchMo
 constexpr Fixed Powers[] = {{0, "Low"}, {1, "Mid"}, {2, "High"}, {3, "Turbo"}};
 constexpr Fixed LockCovers[] = {{0, "All"}, {1, "Keys+PTT"}, {2, "Keypad"}, {3, "Side+PTT"}};
 constexpr Fixed AutoLocks[] = {{0, "Off"}, {10, "10 s"}, {30, "30 s"}, {60, "60 s"}};
-constexpr Fixed BatterySaves[] = {{0, "Off"}, {1, "On", "150 ms"}, {2, "Fast wake", "70 ms"}};
+constexpr Fixed BatterySaves[] = {{0, "Off"}, {1, "On", "360 ms"}, {2, "Fast wake", "180 ms"}};
 namespace g = services::gps_systems;
 constexpr Fixed GpsSystems[] = {{g::Gps | g::Beidou, "GPS+BeiDou"}, {g::Gps, "GPS"}, {g::Beidou, "BeiDou"},
     {g::Gps | g::Glonass, "GPS+GLONASS"}, {g::Glonass, "GLONASS"}, {g::Beidou | g::Glonass, "BeiDou+GLONASS"},
