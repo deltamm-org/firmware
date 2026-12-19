@@ -1702,10 +1702,10 @@ void useRepeater(std::uint32_t receiveHz, std::uint32_t transmitHzIn, std::uint8
 {
     roamHz = receiveHz;
     roamColourCode = colourCode;
-    // Roaming for the other side sets the receiver only while it is there,
-    // and never the main side's transmission; the other side takes the
+    // Roaming sets the receiver only while it is on roaming's side, and for
+    // the other side never the main side's transmission; a side takes the
     // repeater in use at its next set-up.
-    if (roamOther && !otherTuned) {
+    if (roamOther != otherTuned) {
         return;
     }
     fmChannel.receiveHz = receiveHz;
@@ -1719,12 +1719,12 @@ void useRepeater(std::uint32_t receiveHz, std::uint32_t transmitHzIn, std::uint8
 
 std::uint32_t tunedHz()
 {
-    return roamOther ? roamHz : fmChannel.receiveHz;
+    return roamOther || otherTuned ? roamHz : fmChannel.receiveHz;
 }
 
 std::uint8_t tunedColourCode()
 {
-    return roamOther ? roamColourCode : dmrSettings.colourCode;
+    return roamOther || otherTuned ? roamColourCode : dmrSettings.colourCode;
 }
 
 void leaveCall()
