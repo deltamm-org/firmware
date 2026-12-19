@@ -75,11 +75,12 @@ enum class BasebandWorkMode : std::uint8_t
 ///   for it again, keeping the rest of the digital reception as it is.
 /// - stopListening(): before the receiver sleeps, has the digital
 ///   reception stop looking for a carrier, keeping its set-up; a sleeping
-///   receiver can pass for one. False unless a digital reception is set up
+///   receiver can pass for one. Also before it looks afresh. False unless
+///   a digital reception is set up and the chip took it.
+/// - listenAgain(): after the receiver slept, or after stopListening(),
+///   has the digital reception look for a carrier and the slots' timing
+///   again, keeping its set-up. False unless a digital reception is set up
 ///   and the chip took it.
-/// - listenAgain(): after the receiver slept, has the digital reception
-///   look for a carrier again, keeping its set-up. False unless a digital
-///   reception is set up and the chip took it.
 /// - rest(): while the receiver sleeps, puts the chip into a low-power
 ///   idle with its audio path off, keeping its set-up, a digital
 ///   reception's included; the next command wakes it, and listenAgain()

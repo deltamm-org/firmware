@@ -688,7 +688,7 @@ bool Sct3258Baseband::listenAgain()
     if (m_chip.control(carrier) != 0) {
         return false;
     }
-    // Reports set aside during the request came from the sleep.
+    // Reports set aside during the request came from before it.
     m_chip.dropReports();
     return true;
 }

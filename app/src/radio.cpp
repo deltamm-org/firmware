@@ -113,6 +113,9 @@ constexpr std::uint32_t AllCallId = 0xFFFFFF;
 bool carrierHeard = false;
 // When the DMR reception last started.
 os::Ticks digitalSince = 0;
+// A received call's slot lost its sync: the baseband looks afresh once the
+// events at hand are handled, not from within their handling.
+bool listenAfreshDue = false;
 bool timingSeen = false;
 // The level of the signal last heard, read twice a second while one is
 // there; signalAt is 0 until the first.
@@ -571,6 +574,38 @@ void forgetHeard()
     timingSeen = false;
     inbound.reset();
     burstColourCode = NoColourCode;
+    listenAfreshDue = false;
+}
+
+// The baseband reports a call's bursts again only once it looks afresh:
+// after the call's slot lost its sync, it stops and looks again at once,
+// so a call that goes on comes back within its hold. One that lost its
+// set-up gets it anew.
+void listenAfresh()
+{
+    withBaseband([](auto &b) {
+        if (!b.info().running) {
+            return;
+        }
+        b.stopListening();
+        if (b.listenAgain()) {
+            log::debug("dmr") << "listening afresh after the lost sync";
+            return;
+        }
+        forgetHeard();
+        const bool setUp = b.setDigital(dmrSettings, fmChannel.receiveHz, dmrTransmitHz(), dmrRepeater);
+        log::warning("dmr") << "listening " << (setUp ? "set up anew" : "not restarted") << " after the lost sync";
+    });
+    digitalSince = os::nowMs();
+}
+
+// The fresh look a lost sync asked for, if one is due.
+void listenAfreshIfDue()
+{
+    if (listenAfreshDue) {
+        listenAfreshDue = false;
+        listenAfresh();
+    }
 }
 
 // Tunes to the DMR channel and lets the baseband listen. The reception
@@ -722,7 +757,8 @@ void onDmrEvent(const services::dmr::Event &e)
     case Kind::SyncLost: {
         // Through a repeater a call is on the channel's slot. Direct, the
         // call's slot is not known: the call is left to its terminator and
-        // the carrier. A held call's slot is searched for again like a slot
+        // the carrier. A call heard is held while the baseband looks
+        // afresh; a held call's slot is searched for again like a slot
         // without a call.
         const bool callHeard = call.active() && !call.held();
         if (callHeard && !dmrRepeater) {
@@ -737,6 +773,7 @@ void onDmrEvent(const services::dmr::Event &e)
         }
         if (callHeard && ownSlot) {
             holdCall();
+            listenAfreshDue = true;
             break;
         }
         // A slot without a call: its timing is searched for again.
@@ -854,6 +891,7 @@ void pollDmr()
             onDmrEvent(e);
         }
     });
+    listenAfreshIfDue();
     if (call.expired(os::nowMs())) {
         endCall("lost");
     }
@@ -906,6 +944,7 @@ bool awaitDmrEvent(services::dmr::Event::Kind kind, os::Ticks ms)
                 seen = kind == services::dmr::Event::Kind::SlotFound ? timingFound : e.kind == kind;
             }
         });
+        listenAfreshIfDue();
         if (!seen) {
             os::sleepMs(10);
         }
