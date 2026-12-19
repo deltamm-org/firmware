@@ -35,6 +35,22 @@ TEST_CASE("without battery save the sides take turns, one look each")
     CHECK(w.switches() == 2);
 }
 
+TEST_CASE("a look ended early moves on at the next step, unless a signal or a hold keeps the side")
+{
+    DualWatch w;
+    w.setOn(true);
+    w.lookFrom(0);
+    w.endLook();
+    CHECK(w.update(10, true, false) == Action::None);
+    w.holdFor(10, 100);
+    CHECK(w.update(20, false, false) == Action::None);
+    CHECK(w.update(110, false, false) == Action::Switch);
+    CHECK(w.side() == Side::Other);
+    w.endLook();
+    CHECK(w.update(111, false, false) == Action::Switch);
+    CHECK(w.side() == Side::Main);
+}
+
 TEST_CASE("a signal keeps the side, then a hold, then the turns go on")
 {
     DualWatch w;

@@ -68,6 +68,10 @@ public:
         m_looking = true;
     }
 
+    /// The look at the side tuned to ends now: the receiver moves on at the
+    /// next step, unless what is heard there or a hold keeps it.
+    void endLook() { m_looking = false; }
+
     /// The sides swapped with the receiver staying where it is, now on
     /// @p side: its look and a hold go on.
     void relabel(Side side) { m_side = side; }
