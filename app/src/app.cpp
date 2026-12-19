@@ -467,7 +467,7 @@ void runCommand(std::string_view command)
         log::info("console") << "commands: help, fault, hang, restart, battery, autooff <min>, storage, peek <hex addr>, "
                                 "light 0-5, pattern, logview, keytest, panel on|off, beep <hz> <ms>, rx on|off, bb, bb restart, "
                                 "bbtone <hz> <ms>, "
-                                "fm rx|rxw <kHz[.ddd]> (12.5|25 kHz), fm off, fm sq 0-5, fm status, fm tx <kHz>|off, fm tone tx|rx off|<0.1 Hz>|d<octal>[n|i], fm power low|mid|high|turbo, fm tot <s>, fm txaudio both|bb|direct, dmr rx <kHz> <colour code> <slot 1|2, 0 = both direct>, dmr tg|pc <id>, dmr tg off, dmr id <id>, dmr level on|off, roam, roam now, roam auto on|off, ptt <100-10000 ms>, mic on|off, log debug on|off, lock, unlock, lock status, lock set knob|keypad|side|forced on|off, lock auto <s>, save [0-2], dual [on|off], ab (swap sides), light time <s>, settings";
+                                "fm rx|rxw <kHz[.ddd]> (12.5|25 kHz), fm off, fm sq 0-5, fm status, fm tx <kHz>|off, fm tone tx|rx off|<0.1 Hz>|d<octal>[n|i], fm power low|mid|high|turbo, fm tot <s>, fm txaudio both|bb|direct, dmr rx <kHz> <colour code> <slot 1|2, 0 = both direct>, dmr tg|pc <id>, dmr tg off, dmr id <id>, dmr level on|off, roam, roam now, roam auto on|off, ptt <100-10000 ms>, mic on|off, log debug on|off, lock, unlock, lock status, lock set knob|keypad|side|forced on|off, lock auto <s>, save [0-2], dual [on|off], dual log on|off, ab (swap sides), light time <s>, settings";
         if constexpr (DebugCommands) {
             log::info("console") << "debug: channel [n], zone <n> [channel], roam use <n>, roam forget";
         }
@@ -516,6 +516,9 @@ void runCommand(std::string_view command)
         ui::post(ui::ShowLog{});
     } else if (command == "keytest") {
         ui::post(ui::ShowKeyTest{});
+    } else if (DebugCommands && (command == "dual log on" || command == "dual log off")) {
+        radio::setWatchLog(command == "dual log on");
+        log::info("console") << "dual watch looks " << (command == "dual log on" ? "logged" : "not logged");
     } else if (command == "dmr level on" || command == "dmr level off") {
         radio::setLevelLog(command == "dmr level on");
         log::info("console") << "DMR level summary " << (command == "dmr level on" ? "on" : "off");

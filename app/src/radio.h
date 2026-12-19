@@ -263,6 +263,10 @@ bool speakerOn();
 /// Logs each minute the lowest, middle and highest level read on a DMR
 /// channel's own frequency. Off from start; any task may switch it.
 void setLevelLog(bool on);
+/// Logs each dual watch look as it ends: the side, how long, what kept the
+/// receiver there and what it heard. Off from start; any task may switch
+/// it.
+void setWatchLog(bool on);
 
 /// True once the radio's chips are up and it takes commands that reach the
 /// air; false while they start or restart. Any task may ask.
