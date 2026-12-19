@@ -394,6 +394,32 @@ TEST_CASE("dual watch stays on a side for what may be for this radio, and moves 
     CHECK(stay(reply) == "reply time");
 }
 
+TEST_CASE("a repeater's bursts count for the channel's slot only, once the slot timing is verified")
+{
+    using dmm::app::radio::logic::BurstSlot;
+    using dmm::app::radio::logic::burstSlot;
+    using dmm::app::radio::logic::verifiedSlot;
+    // Direct: a burst has no slot of its own.
+    CHECK(burstSlot(false, false, 2, 1) == BurstSlot::Channel);
+    CHECK(burstSlot(false, true, 2, 1) == BurstSlot::Channel);
+    // Through a repeater, by the verified numbering.
+    CHECK(burstSlot(true, true, 1, 1) == BurstSlot::Channel);
+    CHECK(burstSlot(true, true, 2, 1) == BurstSlot::Other);
+    CHECK(burstSlot(true, true, 2, 2) == BurstSlot::Channel);
+    CHECK(burstSlot(true, true, 1, 2) == BurstSlot::Other);
+    // Before it is verified, the numbers may be the wrong way round.
+    CHECK(burstSlot(true, false, 1, 1) == BurstSlot::Pending);
+    CHECK(burstSlot(true, false, 2, 1) == BurstSlot::Pending);
+    // A burst with no slot number is the channel's, as before.
+    CHECK(burstSlot(true, true, 0, 1) == BurstSlot::Channel);
+    // The verified timing tells whether the numbers until then were the
+    // other way round.
+    CHECK(verifiedSlot(1, false) == 1);
+    CHECK(verifiedSlot(2, false) == 2);
+    CHECK(verifiedSlot(1, true) == 2);
+    CHECK(verifiedSlot(2, true) == 1);
+}
+
 TEST_CASE("a search under dual watch looks at the other side after two checks, or after a long one")
 {
     using dmm::app::radio::logic::lookAfterCheck;

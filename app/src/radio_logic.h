@@ -213,8 +213,8 @@ struct SideHeard
     /// slot carries.
     bool traffic = false;
     /// The DMR heard is not for this radio: a call for others, now or
-    /// earlier under the same carrier; the repeater's idle fill on the
-    /// channel's slot; or another colour code.
+    /// earlier under the same carrier; the repeater's idle fill or a
+    /// call's end on the channel's slot; or another colour code.
     bool notForUs = false;
     /// A squelch or tone gate, or a direct burst, counting up to open.
     bool rising = false;
@@ -266,6 +266,38 @@ inline const char *watchStay(const SideHeard &s, std::uint32_t trafficMs)
         return "squelch";
     }
     return nullptr;
+}
+
+/// Where a received DMR burst belongs. A repeater's output carries both
+/// slots, and the receiver reports the bursts of both, numbered by the
+/// slot timing; until that is verified the numbers may still be the wrong
+/// way round. On a direct channel a burst has no slot of its own.
+enum class BurstSlot : std::uint8_t
+{
+    Channel, // the channel's slot, or a direct channel's
+    Other,   // the repeater's other slot: nothing of the channel's
+    Pending, // known once the slot timing is verified
+};
+
+/// Where a burst numbered @p slot belongs on a channel on @p channelSlot,
+/// through a repeater or not, with its slot timing @p verified or not yet.
+inline BurstSlot burstSlot(bool repeater, bool verified, std::uint8_t slot, std::uint8_t channelSlot)
+{
+    if (!repeater || (slot != 1 && slot != 2)) {
+        return BurstSlot::Channel;
+    }
+    if (!verified) {
+        return BurstSlot::Pending;
+    }
+    return slot == (channelSlot == 2 ? 2 : 1) ? BurstSlot::Channel : BurstSlot::Other;
+}
+
+/// The slot of a burst numbered @p slot before a repeater's slot timing
+/// was verified, by the verified numbering: @p inverted when the numbers
+/// until then were the other way round.
+inline std::uint8_t verifiedSlot(std::uint8_t slot, bool inverted)
+{
+    return inverted && (slot == 1 || slot == 2) ? static_cast<std::uint8_t>(3 - slot) : slot;
 }
 
 /// Checks of other repeaters a search makes in a row while dual watch
