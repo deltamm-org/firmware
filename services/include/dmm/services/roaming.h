@@ -293,7 +293,7 @@ public:
     /// A channel naming @p own is set: @p roaming, a roaming channel;
     /// @p chosen, chosen by the user (not only its settings changed).
     /// @p own is at zone position @p ownPosition, and @p current is in use;
-    /// -1 for none. @p swapped: it was the other side. Returns the zone
+    /// -1 for none. @p swapped: its dual watch side changed. Returns the zone
     /// position to use, -1 for the channel's own frequencies, which are none
     /// of the zone's.
     int use(const OwnRepeater &own, bool roaming, bool chosen, int ownPosition, int current, bool swapped = false);

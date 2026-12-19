@@ -66,18 +66,21 @@ While dual watch switches, a side with its squelch off opens on a carrier,
 as at the lowest level. PTT always transmits on the main side, and a
 channel change there waits while the other side is heard, unless PTT comes
 first. With battery save, each cycle looks at both sides, then sleeps.
-Roaming goes on for the main side: it listens and moves while the receiver
-is there, and a roaming channel on the other side listens through the
-repeater in use. The home screen shows the main side's letter on the top
-line, and the other side in the bottom row in place of what the layout
-puts there; the letter of the side heard lights green, the main side's red
-while transmitting, and the top line says RX ONLY for a receive-only main
-channel, or, when the middle row does not show it, where a roaming one
-works through. On the home screen P2 held or a side key set to the main
-channel switch, or Menu > Channel > Main side, makes the other side the
-main one. While the receiver is on one side, a call that starts on the
-other is heard only once the receiver comes there, as with one channel and
-battery save.
+Roaming works for the main side's channel, or for the other side's when
+only that one roams: it listens and moves while the receiver is on that
+side, and with both roaming the other side listens through the main side's
+repeater in use. A search for the other side wakes its repeaters as that
+side's channel transmits; the main side's transmission stays as it is.
+While the other side's channel is not received, roaming for it waits. The
+home screen shows the main side's letter on the top line, and the other
+side in the bottom row in place of what the layout puts there; the letter
+of the side heard lights green, the main side's red while transmitting,
+and the top line says RX ONLY for a receive-only main channel, or, when
+the middle row does not show it, where a roaming one works through. On the
+home screen P2 held or a side key set to the main channel switch, or Menu
+> Channel > Main side, makes the other side the main one. While the
+receiver is on one side, a call that starts on the other is heard only
+once the receiver comes there, as with one channel and battery save.
 
 **Interface.** A first version of the user interface: a home screen in
 rows that the menu sets (talkgroup or zone, the time, the channel or
