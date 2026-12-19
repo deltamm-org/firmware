@@ -35,6 +35,13 @@ public:
     /// lateUs of waiting, counted by wait(). One reply is held at a time.
     std::uint8_t lateField = 0;
     unsigned lateUs = 0;
+    /// A chip that answers a rest only once woken: the rest's answer comes
+    /// with the wake's, before it, and the wake's own after wakeLateUs.
+    bool restAnswersOnWake = false;
+    unsigned wakeLateUs = 0;
+    /// While a late reply is held, the replies after it wait behind it, as
+    /// a chip answering in order does.
+    bool inOrder = false;
 
     /// Time passing on the host's side; a late reply goes out once it is due.
     void wait(unsigned us)
@@ -100,7 +107,9 @@ private:
                 std::vector<std::uint8_t> fields(m_in.begin() + 5, m_in.begin() + 6 + static_cast<std::ptrdiff_t>(length));
                 packets.push_back(fields);
                 queuedAtLastPacket = m_out.size();
+                const bool behind = inOrder && !m_late.empty();
                 answer(fields);
+                order(fields, queuedAtLastPacket, behind);
                 m_in.clear();
             }
         } else if (m_in.size() >= 3 && !(m_in[0] == 0x84 && m_in[1] == 0xA9 && m_in[2] == 0x61)) {
@@ -150,7 +159,29 @@ private:
         }
     }
 
+    // Moves the replies just queued from @p before on where a resting or
+    // in-order chip sends them.
+    void order(const std::vector<std::uint8_t> &p, std::size_t before, bool behind)
+    {
+        const bool lowPower = p.size() > 2 && p[0] == 0x00 && p[1] == 0x15;
+        std::vector<std::uint8_t> fresh(m_out.begin() + static_cast<std::ptrdiff_t>(before), m_out.end());
+        if (restAnswersOnWake && lowPower && p[2] != 0x00) {
+            m_out.resize(before);
+            m_restAnswer = fresh;
+        } else if (restAnswersOnWake && lowPower && !m_restAnswer.empty()) {
+            m_out.resize(before);
+            m_out.insert(m_out.end(), m_restAnswer.begin(), m_restAnswer.end());
+            m_restAnswer.clear();
+            m_late = fresh;
+            m_lateLeftUs = wakeLateUs;
+        } else if (behind) {
+            m_out.resize(before);
+            m_late.insert(m_late.end(), fresh.begin(), fresh.end());
+        }
+    }
+
     std::vector<std::uint8_t> m_in;
+    std::vector<std::uint8_t> m_restAnswer;
     std::deque<std::uint8_t> m_out;
     std::vector<std::uint8_t> m_late;
     unsigned m_lateLeftUs = 0;

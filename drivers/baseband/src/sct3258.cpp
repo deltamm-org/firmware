@@ -13,8 +13,28 @@ constexpr unsigned PollUs = 20;
 // Words read per poll before the next delay, so a status line stuck at
 // "data waiting" still lets the delay function yield.
 constexpr unsigned WordsPerPoll = 8;
-// Packets dropped before a request, at most.
+// Packets set aside or dropped around a request, at most.
 constexpr int MaxStalePackets = 8;
+
+// The packet manual's error reply: ACK_MESSAGE with a failure code.
+bool isError(const Packet &reply)
+{
+    const auto ack = reply.field(Sct3258::AckMessage);
+    return !ack.empty() && ack[0] != 0 && ack[0] != Sct3258::AckReady && ack[0] != Sct3258::AckAllSent;
+}
+
+// A control packet or a query is answered with its own first field, or
+// with an error.
+bool isControlAnswer(const Packet &reply, std::span<const std::uint8_t> fields)
+{
+    return !reply.field(fields[0]).empty() || isError(reply);
+}
+
+// A codec command is answered with an acknowledgement.
+bool isCodecAnswer(const Packet &reply, std::span<const std::uint8_t>)
+{
+    return !reply.field(Sct3258::AckMessage).empty();
+}
 
 } // namespace
 
@@ -237,7 +257,8 @@ bool Sct3258::nextReport(Packet &out)
     return false;
 }
 
-bool Sct3258::request(std::uint8_t type, std::span<const std::uint8_t> fields, Packet &reply, unsigned timeoutMs)
+bool Sct3258::request(std::uint8_t type, std::span<const std::uint8_t> fields, Packet &reply, unsigned timeoutMs,
+    ReplyCheck isAnswer)
 {
     // Whatever is waiting now came before the request: keep the reports,
     // drop the rest. Each pass reads a bounded number of words, so a long
@@ -251,21 +272,20 @@ bool Sct3258::request(std::uint8_t type, std::span<const std::uint8_t> fields, P
     }
     m_parser.reset();
     send(type, fields);
-    // Reports may come before the reply; each restarts the wait, a bounded
-    // number of times.
+    // Reports may come before the reply, and so may an earlier packet's
+    // late answer, as a rested chip's to the rest; each restarts the wait, a
+    // bounded number of times.
     for (int i = 0; i < MaxStalePackets; ++i) {
         if (!receive(reply, timeoutMs)) {
             break;
         }
-        if (!isReport(reply)) {
-            // The packet manual's error reply is ACK_MESSAGE with a failure
-            // code; any other reply means the command was taken.
-            const auto ack = reply.field(AckMessage);
-            const bool failed = !ack.empty() && ack[0] != 0 && ack[0] != AckReady && ack[0] != AckAllSent;
-            m_refusedInRow = failed ? m_refusedInRow + 1 : 0;
+        if (isReport(reply)) {
+            keep(reply);
+        } else if (isAnswer == nullptr || isAnswer(reply, fields)) {
+            // Any reply but an error means the command was taken.
+            m_refusedInRow = isError(reply) ? m_refusedInRow + 1 : 0;
             return true;
         }
-        keep(reply);
     }
     ++m_refusedInRow;
     return false;
@@ -280,7 +300,7 @@ bool Sct3258::queryText(std::uint8_t field, char *text, std::size_t capacity)
 {
     const std::uint8_t q[] = {field};
     Packet reply;
-    if (capacity == 0 || !request(TypeControl | TypeRead, q, reply)) {
+    if (capacity == 0 || !request(TypeControl | TypeRead, q, reply, ReplyMs, isControlAnswer)) {
         return false;
     }
     const auto data = reply.field(field);
@@ -308,21 +328,14 @@ int Sct3258::control(std::span<const std::uint8_t> fields, unsigned timeoutMs)
 int Sct3258::control(std::uint8_t type, std::span<const std::uint8_t> fields, unsigned timeoutMs)
 {
     Packet reply;
-    const int refused = m_refusedInRow;
-    if (fields.empty() || !request(type, fields, reply, timeoutMs)) {
+    if (fields.empty() || !request(type, fields, reply, timeoutMs, isControlAnswer)) {
         return -1;
     }
     const auto echo = reply.field(fields[0]);
     if (!echo.empty()) {
         return echo[0];
     }
-    const auto ack = reply.field(AckMessage);
-    if (ack.empty()) {
-        // A reply to some other command: this one was not taken.
-        m_refusedInRow = refused + 1;
-        return -1;
-    }
-    return 0x100 | ack[0];
+    return 0x100 | reply.field(AckMessage)[0];
 }
 
 bool Sct3258::rest()
@@ -342,7 +355,8 @@ bool Sct3258::wake()
     m_resting = false;
     // A resting chip is woken before anything else is sent to it. Awake,
     // it answers the rest first, then the wake: the second answer is
-    // taken here, so it cannot pass for the next command's.
+    // taken here when it comes soon, and dropped by the next request when
+    // it comes later.
     const std::uint8_t normal[] = {ChipLowPower, LowPowerNormal};
     const bool woke = control(normal) == 0;
     Packet late;
@@ -359,7 +373,7 @@ bool Sct3258::codecWrite(std::uint8_t page, std::uint8_t reg, std::uint8_t value
 {
     const std::uint8_t command[] = {0x00, page, reg, value, 0x00, 0x00};
     Packet reply;
-    if (!request(TypeCodec, command, reply)) {
+    if (!request(TypeCodec, command, reply, ReplyMs, isCodecAnswer)) {
         return false;
     }
     const auto ack = reply.field(AckMessage);
