@@ -71,7 +71,9 @@ only that one roams: it listens and moves while the receiver is on that
 side, and with both roaming the other side listens through the main side's
 repeater in use. A search for the other side wakes its repeaters as that
 side's channel transmits; the main side's transmission stays as it is.
-While the other side's channel is not received, roaming for it waits. The
+While the other side's channel is not received, roaming for it waits. A
+search breaks off after every two checks of other repeaters, or after one
+that heard a carrier, for a look at the side roaming does not work for. The
 home screen shows the main side's letter on the top line, and the other
 side in the bottom row in place of what the layout puts there; the letter
 of the side heard lights green, the main side's red while transmitting,

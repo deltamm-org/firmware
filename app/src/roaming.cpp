@@ -5,6 +5,7 @@
 
 #include "radio.h"
 #include "radio_internal.h"
+#include "radio_logic.h"
 #include "ui.h"
 
 #include "dmm/lib/format.h"
@@ -58,6 +59,16 @@ bool away = false;
 // roaming hears nothing. Since when.
 bool otherSide = false;
 std::uint32_t otherSinceMs = 0;
+// A search pass broke off for a look at the other watched side, since
+// when; it goes on once the receiver has been there.
+bool lookWanted = false;
+std::uint32_t lookWantedMs = 0;
+// A pass waits this long for that look before it goes on: dual watch keeps
+// the receiver on roaming's side while something holds it there.
+constexpr std::uint32_t LookWaitMs = 500;
+// A pass broke off and is not over: roaming does not move on the checks so
+// far, which are only some of the zone's.
+bool passBroken = false;
 // The screen shows that no repeater answered.
 bool shownNotHeard = false;
 // The state last logged, and of which repeater.
@@ -176,6 +187,11 @@ void backToBase()
 void useSite(int i)
 {
     site = i;
+    // A pass made for the repeater left skips it and holds the new one: the
+    // next starts afresh.
+    listener.restartPass();
+    passBroken = false;
+    lookWanted = false;
     sitesLock.lock();
     heardList.keep(i);
     sitesLock.unlock();
@@ -230,6 +246,7 @@ void takeNewZone()
     sitesChanged = false;
     sitesLock.unlock();
     listener.restartPass();
+    passBroken = false;
     logNewZone(siteCount, was, site);
 }
 
@@ -479,8 +496,9 @@ constexpr const char *States[] = {"strong", "good", "weak", "not heard"};
 // Tunes to repeater @p i's output for a moment: a carrier, then slot
 // timing and a burst. The zone's repeater on that frequency with the
 // burst's colour code is heard at the level read. Nothing is transmitted.
-// True when a message cut it short.
-[[gnu::noinline]] bool check(int i)
+// True when a message cut it short; @p carried: a carrier came, and the
+// check listened on for slot timing.
+[[gnu::noinline]] bool check(int i, bool &carried)
 {
     away = true;
     sitesLock.lock();
@@ -501,14 +519,20 @@ constexpr const char *States[] = {"strong", "good", "weak", "not heard"};
         noteHeard(found, h.level);
     }
     logCheck(hz, found, h.rssiDbm, h.cut, h.refused);
+    carried = h.carrier;
     return h.cut;
 }
 
-// A whole pass over the zone, one check after another without going back to
-// the repeater in use in between: that keeps the retunes few. Then back.
-void scanPass()
+// A pass over the zone, one check after another without going back to the
+// repeater in use in between: that keeps the retunes few. Then back. With
+// the receiver @p shared by dual watch, the pass breaks off after a few
+// checks for a look at the other watched side, and goes on after it. True
+// when the pass ended.
+bool scanPass(bool shared)
 {
     std::uint32_t hz[services::CodeplugSource::MaxRoamingSites];
+    int checks = 0;
+    bool ended = true;
     for (;;) {
         sitesLock.lock();
         if (sitesChanged) {
@@ -522,11 +546,23 @@ void scanPass()
         const int i = listener.next(heardList, std::span<const std::uint32_t>(hz, siteCount), site, os::nowMs());
         const bool last = listener.passDone();
         sitesLock.unlock();
-        if (i < 0 || check(i) || last) {
+        bool carried = false;
+        if (i < 0 || check(i, carried) || last) {
+            break;
+        }
+        if (shared && logic::lookAfterCheck(++checks, carried)) {
+            ended = false;
+            passBroken = true;
+            lookWanted = true;
+            lookWantedMs = os::nowMs();
             break;
         }
     }
     backToBase();
+    if (ended) {
+        passBroken = false;
+    }
+    return ended;
 }
 
 // The repeater a roaming channel starts on, of the channel's own at zone
@@ -547,12 +583,18 @@ void scanPass()
 // pass starts, while the repeater in use is busy. Listening runs while the
 // repeater in use is not clearly good: single checks during its idle
 // transmissions while it is heard, passes in bursts not heard.
-void roamStep()
+void roamStep(bool shared)
 {
     if (!roamingChannel || !canRoam()) {
         return;
     }
     const std::uint32_t now = os::nowMs();
+    // A pass that broke off for a look at the other watched side waits for
+    // it, a while at most.
+    if (lookWanted && shared && now - lookWantedMs < LookWaitMs) {
+        return;
+    }
+    lookWanted = false;
     std::uint32_t hz[services::CodeplugSource::MaxRoamingSites];
     sitesLock.lock();
     if (sitesChanged) {
@@ -561,9 +603,11 @@ void roamStep()
     }
     const roaming::Health state = roaming::health(heardList, site, now);
     const bool busy = activity.busy(now);
-    const int to = automatic && !busy ? roaming::moveTo(heardList, site, state, Levels, now) : -1;
+    const int to = automatic && !busy && !passBroken ? roaming::moveTo(heardList, site, state, Levels, now) : -1;
     const bool listen = automatic && to < 0 && listener.due(heardList, site, activity.idle(now), now, busy);
     const bool pass = listen && listener.passing();
+    // The search ended with a pass broken off: that pass is over too.
+    const bool passOver = passBroken && !listener.passing();
     int next = -1;
     if (listen && !pass) {
         for (std::size_t i = 0; i < siteCount; ++i) {
@@ -572,6 +616,10 @@ void roamStep()
         next = listener.next(heardList, std::span<const std::uint32_t>(hz, siteCount), site, now);
     }
     sitesLock.unlock();
+    if (passOver) {
+        passBroken = false;
+        listener.done(now);
+    }
     if (state != loggedState || site != loggedSite) {
         loggedState = state;
         loggedSite = site;
@@ -584,10 +632,12 @@ void roamStep()
         logMove(to, state);
         useSite(to);
     } else if (pass) {
-        scanPass();
-        listener.done(os::nowMs());
+        if (scanPass(shared)) {
+            listener.done(os::nowMs());
+        }
     } else if (next >= 0) {
-        check(next);
+        bool carried = false;
+        check(next, carried);
         backToBase();
         listener.done(os::nowMs());
     }
@@ -603,6 +653,8 @@ bool channel()
 void leave()
 {
     roamingChannel = false;
+    passBroken = false;
+    lookWanted = false;
 }
 
 int inUse()
@@ -626,6 +678,9 @@ bool newZoneWaiting()
 void useChannel(const services::Channel &c, bool chosen, bool swapped)
 {
     takeNewZone();
+    // A pass broken off for the channel left ends with it.
+    passBroken = false;
+    lookWanted = false;
     roamingChannel = c.digital() && c.roaming && sitesKnown() > 0;
     sitesLock.lock();
     ownRepeater = {c.receiveHz, c.transmitHz, c.dmr.colourCode};
@@ -668,6 +723,10 @@ void watchingOther(bool other)
             sitesLock.unlock();
         }
         activity.back(now);
+    }
+    // Off roaming's side: a look a pass broke off for has come.
+    if (other) {
+        lookWanted = false;
     }
     otherSide = other;
 }
@@ -793,6 +852,7 @@ void forget()
     heardList.keep(site);
     sitesLock.unlock();
     listener.restartPass();
+    passBroken = false;
     log::info("roam") << "heard list cleared";
 }
 
@@ -850,12 +910,18 @@ bool noiseDue()
     return due;
 }
 
+bool wantsLook()
+{
+    // Never longer than the pass waits for it, nor off a roaming channel.
+    return lookWanted && roamingChannel && os::nowMs() - lookWantedMs < LookWaitMs;
+}
+
 bool inBurst()
 {
     return roamingChannel && automatic && listener.passing();
 }
 
-void step()
+void step(bool shared)
 {
     sitesLock.lock();
     heardList.flush(os::nowMs());
@@ -863,7 +929,7 @@ void step()
     if (roamingChannel) {
         logReading();
     }
-    roamStep();
+    roamStep(shared);
 }
 
 } // namespace dmm::app::radio::roam

@@ -106,7 +106,11 @@ void setAutomatic(bool on);
 void setup(const services::RoamingSettings &settings);
 void logStatus();
 /// Roaming between calls; called on every turn of the radio task.
-void step();
+/// @p shared: dual watch moves the receiver between roaming's side and
+/// another, which a search then leaves for a few checks at a time only.
+void step(bool shared);
+/// A search pass waits for a look at the other watched side.
+bool wantsLook();
 /// A burst of passes over the zone runs now, back to back: the receiver
 /// stays awake for it.
 bool inBurst();
