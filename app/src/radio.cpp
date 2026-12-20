@@ -2855,8 +2855,8 @@ void applyChannel(const UseChannel &u)
     // other side's when only that one roams. Roaming is told of its
     // channel when that changes; the main side's set-up below tells it of
     // the main side's.
-    const bool mainRoams = c.digital() && c.roaming;
-    const bool roamOtherNow = !mainRoams && watchWanted && otherChannel.digital() && otherChannel.roaming;
+    const bool mainRoams = c.roams();
+    const bool roamOtherNow = !mainRoams && watchWanted && otherChannel.roams();
     const bool roamMoved = roamOtherNow != roamOther;
     roamOther = roamOtherNow;
     // A swap kept as tuned leaves the receiver on the new main side, one

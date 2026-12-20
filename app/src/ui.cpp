@@ -1100,9 +1100,9 @@ void uiMain(void *)
             w.refused = otherSideRefused;
             // A roaming channel there listens through the repeater in use:
             // the main side's when that one roams, else its own.
-            const bool through = o.digital() && o.roaming && roamingSites > 0 && roam.site >= 0 && roam.receiveHz != 0;
+            const bool through = o.roams() && roamingSites > 0 && roam.site >= 0 && roam.receiveHz != 0;
             w.hz = through ? roam.receiveHz : o.receiveHz;
-            w.slot = o.digital() && (through || o.receiveHz != o.transmitHz) ? o.dmr.slot : 0;
+            w.slot = o.digital() && (through || !o.direct()) ? o.dmr.slot : 0;
             w.heard = receiving && heardOtherSide;
         }
         return s;

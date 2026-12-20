@@ -740,7 +740,7 @@ void retune()
 
 std::optional<Through> through(const services::Channel &c)
 {
-    if (!roamingChannel || site < 0 || !c.digital() || !c.roaming) {
+    if (!roamingChannel || site < 0 || !c.roams()) {
         return std::nullopt;
     }
     const services::RoamingSite s = siteAt(site);
