@@ -446,9 +446,14 @@ void fmReceive()
 
 [[gnu::noinline]] void logDmrReceiving(bool ok)
 {
-    log::info("dmr") << "receiving " << mhz(fmChannel.receiveHz).view() << " MHz, colour code " << dmrSettings.colourCode
-                     << (dmrRepeater ? ", slot " : ", both slots direct")
-                     << (dmrRepeater ? static_cast<int>(dmrSettings.slot) : 0) << (ok ? "" : "; baseband refused");
+    auto line = log::info("dmr");
+    line << "receiving " << mhz(fmChannel.receiveHz).view() << " MHz, colour code " << dmrSettings.colourCode;
+    if (dmrRepeater) {
+        line << ", slot " << static_cast<int>(dmrSettings.slot);
+    } else {
+        line << ", both slots direct";
+    }
+    line << (ok ? "" : "; baseband refused");
 }
 
 // Whether a call is for this radio: to the channel's or chosen
