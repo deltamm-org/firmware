@@ -275,12 +275,18 @@ void StandbyScreen::drawMiddle(Display &d, const ChannelSelector &sel, const Sta
         lib::StaticString<24> freq;
         lib::StaticString<8> slot;
         lib::StaticString<16> slotNote;
+        // In front of the frequency: its unit, or "R" and the repeater's
+        // number when a roaming channel works through another repeater
+        // than its own, which the frequency alone does not show.
+        lib::StaticString<8> unitText;
+        bool viaOther = false;
         if (s.entry.empty() && c && s.roaming && s.roamSearching) {
             freq << "Searching";
         } else if (s.entry.empty() && c && s.roaming && s.roamNotHeard) {
             freq << "Not heard";
         } else if (s.entry.empty() && c) {
             freq << mhz(s.roaming && s.roamHz != 0 ? s.roamHz : c->receiveHz).view();
+            viaOther = s.roaming && s.roamHz != 0 && s.roamHz != c->receiveHz && s.roamPosition > 0;
             if (c->digital()) {
                 slot << "TS" << c->dmr.slot;
                 slotNote << "CC" << (s.roaming ? s.roamColourCode : c->dmr.colourCode);
@@ -290,8 +296,14 @@ void StandbyScreen::drawMiddle(Display &d, const ChannelSelector &sel, const Sta
             }
         }
         const bool unit = !slot.view().empty();
+        if (viaOther) {
+            unitText << 'R' << s.roamPosition;
+        } else if (unit) {
+            unitText << "MHz";
+        }
         band(d, PanelY, hh,
-            {{4, PanelY + 7, unit ? "MHz" : "", &Small, p::Dim}, {unit ? 26 : 4, PanelY + 5, freq.view(), &Body, p::Text},
+            {{4, PanelY + 7, unitText.view(), &Small, viaOther ? p::Text : p::Dim},
+                {unit ? 26 : 4, PanelY + 5, freq.view(), &Body, p::Text},
                 {RightX, PanelY + 5, slot.view(), &Body, p::Text},
                 {RightX + 24, PanelY + 8, slotNote.view(), &Small, p::Dim}},
             p::Panel);
