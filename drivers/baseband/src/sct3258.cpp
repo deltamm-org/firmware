@@ -30,6 +30,15 @@ bool isControlAnswer(const Packet &reply, std::span<const std::uint8_t> fields)
     return !reply.field(fields[0]).empty() || isError(reply);
 }
 
+// The field sent and its status, alone: the chip's answer to a control
+// packet. When the command brings an event, the chip reports the event and
+// marks the answer after it as a far-end report too. The chip reports no
+// field the driver sends, so the shape alone tells the answer.
+bool isEcho(const Packet &reply, std::span<const std::uint8_t> fields)
+{
+    return reply.length == 2 && reply.fields[0] == fields[0];
+}
+
 // A codec command is answered with an acknowledgement.
 bool isCodecAnswer(const Packet &reply, std::span<const std::uint8_t>)
 {
@@ -275,9 +284,16 @@ bool Sct3258::request(std::uint8_t type, std::span<const std::uint8_t> fields, P
     // Reports may come before the reply, and so may an earlier packet's
     // late answer, as a rested chip's to the rest; each restarts the wait, a
     // bounded number of times.
+    m_wait = {};
     for (int i = 0; i < MaxStalePackets; ++i) {
         if (!receive(reply, timeoutMs)) {
             break;
+        }
+        trace(reply);
+        if (isAnswer == isControlAnswer && isReport(reply) && isEcho(reply, fields)) {
+            m_wait.answerMarkedFarEnd = true;
+            m_refusedInRow = 0;
+            return true;
         }
         if (isReport(reply)) {
             keep(reply);
@@ -336,6 +352,23 @@ int Sct3258::control(std::uint8_t type, std::span<const std::uint8_t> fields, un
         return echo[0];
     }
     return 0x100 | reply.field(AckMessage)[0];
+}
+
+void Sct3258::trace(const Packet &packet)
+{
+    if (m_wait.count >= WaitTrace::MaxEntries) {
+        return;
+    }
+    WaitTrace::Entry &e = m_wait.entries[m_wait.count++];
+    e.type = packet.type;
+    e.length = packet.length;
+    for (std::size_t i = 0; i < 3 && i < packet.length; ++i) {
+        e.first[i] = packet.fields[i];
+    }
+    if (packet.length >= 2) {
+        e.last[0] = packet.fields[packet.length - 2];
+        e.last[1] = packet.fields[packet.length - 1];
+    }
 }
 
 bool Sct3258::rest()

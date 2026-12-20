@@ -351,3 +351,35 @@ TEST_CASE("a resting chip is woken before the next packet")
     CHECK(chip.packets[1] == std::vector<std::uint8_t>{0x00, 0x15, 0x00});
     CHECK(chip.packets[2] == std::vector<std::uint8_t>{0x00, 0x19, 0x01});
 }
+
+TEST_CASE("an answer marked as a far-end report is taken; the event before it is kept")
+{
+    FakeSct3258 chip;
+    Sct3258 sct(chip, noDelay);
+    std::uint8_t ack = 0;
+    REQUIRE(sct.boot(std::vector<std::uint8_t>(2048, 0x11), ack) == Sct3258::BootResult::Ready);
+    // As seen from the chip: "carrier lost", then the answer, both marked
+    // as far-end reports.
+    chip.reportsBeforeReply = {{0x30, {0x1B, 0x0D}}};
+    chip.farEndAnswer = true;
+    const std::uint8_t carrier[] = {Sct3258::CarrierReady, 0};
+    CHECK(sct.control(carrier) == 0);
+    CHECK(sct.lastWait().answerMarkedFarEnd);
+    CHECK(sct.lastWait().count == 2);
+    CHECK(sct.refusedInRow() == 0);
+    Packet r;
+    REQUIRE(sct.nextReport(r));
+    CHECK(r.fields[0] == 0x1B);
+    CHECK_FALSE(sct.nextReport(r));
+
+    // A plain answer leaves the flag clear.
+    CHECK(sct.control(carrier) == 0);
+    CHECK_FALSE(sct.lastWait().answerMarkedFarEnd);
+
+    // A far-end report of a field not sent never passes for the answer.
+    chip.reportsBeforeReply = {{0x30, {0x7F, 0x8F}}};
+    CHECK(sct.control(carrier) == 0);
+    CHECK_FALSE(sct.lastWait().answerMarkedFarEnd);
+    REQUIRE(sct.nextReport(r));
+    CHECK(r.fields[0] == 0x7F);
+}

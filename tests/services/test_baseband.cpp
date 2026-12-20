@@ -351,10 +351,10 @@ TEST_CASE("stopping a reception waits for a slow carrier-off answer before idlin
     dmm::services::dmr::ChannelSettings settings;
     REQUIRE(baseband.setDigital(settings, 433'450'000, 433'450'000, false));
 
-    // The chip answers "no carrier" after 300 ms, as it can in digital
-    // receive; idle goes only once it has.
+    // The chip answers "no carrier" after 30 ms, inside its 40 ms; idle
+    // goes only once it has.
     chip.lateField = 0x19;
-    chip.lateUs = 300'000;
+    chip.lateUs = 30'000;
     chip.packets.clear();
     CHECK(baseband.stopReceiving());
     REQUIRE(chip.packets.size() == 2);
@@ -362,17 +362,46 @@ TEST_CASE("stopping a reception waits for a slow carrier-off answer before idlin
     CHECK(chip.packets[1] == std::vector<std::uint8_t>{0x00, 0x18, 0x00, 0x00, 0x00});
     CHECK(baseband.info().refusedInRow == 0);
 
-    // An answer that never comes, in digital receive: idle is not sent and
-    // the stop fails.
+    // An answer marked as a far-end report after the event the command
+    // brought is taken: no second try.
+    chip.lateField = 0;
+    REQUIRE(baseband.setDigital(settings, 433'450'000, 433'450'000, false));
+    chip.reportsBeforeReply = {{0x30, {0x1B, 0x0D}}};
+    chip.farEndAnswer = true;
+    chip.packets.clear();
+    CHECK(baseband.stopReceiving());
+    REQUIRE(chip.packets.size() == 2);
+    CHECK(chip.packets[0] == std::vector<std::uint8_t>{0x00, 0x19, 0x00});
+    CHECK(chip.packets[1] == std::vector<std::uint8_t>{0x00, 0x18, 0x00, 0x00, 0x00});
+    CHECK(baseband.info().refusedInRow == 0);
+
+    // A first try left unanswered past its wait: the carrier off is asked
+    // once more, taken, and idle follows; the first try's late answer is
+    // dropped.
+    chip.lateField = 0;
+    REQUIRE(baseband.setDigital(settings, 433'450'000, 433'450'000, false));
+    chip.lateField = 0x19;
+    chip.lateUs = 700'000;
+    chip.lateOnce = true;
+    chip.packets.clear();
+    CHECK(baseband.stopReceiving());
+    REQUIRE(chip.packets.size() == 3);
+    CHECK(chip.packets[0] == std::vector<std::uint8_t>{0x00, 0x19, 0x00});
+    CHECK(chip.packets[1] == std::vector<std::uint8_t>{0x00, 0x19, 0x00});
+    CHECK(chip.packets[2] == std::vector<std::uint8_t>{0x00, 0x18, 0x00, 0x00, 0x00});
+
+    // An answer that never comes, in digital receive: the carrier off is
+    // asked twice, idle is not sent and the stop fails.
     chip.lateField = 0;
     REQUIRE(baseband.setDigital(settings, 433'450'000, 433'450'000, false));
     chip.lateField = 0x19;
     chip.lateUs = 10'000'000;
     chip.packets.clear();
     CHECK_FALSE(baseband.stopReceiving());
-    REQUIRE(chip.packets.size() == 1);
+    REQUIRE(chip.packets.size() == 2);
     CHECK(chip.packets[0] == std::vector<std::uint8_t>{0x00, 0x19, 0x00});
-    CHECK(baseband.info().refusedInRow == 1);
+    CHECK(chip.packets[1] == std::vector<std::uint8_t>{0x00, 0x19, 0x00});
+    CHECK(baseband.info().refusedInRow == 2);
 
     // The next digital reception is set up in full, as the chip's state is
     // not known; taken, it clears the refusal.

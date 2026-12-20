@@ -34,6 +34,8 @@ constexpr std::uint8_t ProcessAnalog = Sct3258::ProcessAnalog;
 constexpr std::uint8_t CallOptions[] = {Sct3258::DmrCallOption, 0x41, 0x40, 0x43, 0x4D, 0x08};
 // How long the chip may take to switch between receive and transmit.
 constexpr unsigned SwitchMs = 500;
+// The first wait for a carrier off: the chip's 40 ms answer time and a margin.
+constexpr unsigned CarrierOffMs = 50;
 // The first frame after the switch to transmit: how often it is handed
 // over and how long each wait for the chip to take it.
 constexpr int FirstFrameTries = 4;
@@ -96,6 +98,38 @@ constexpr unsigned VocoderSelectMs = 3500;
 [[gnu::noinline, gnu::cold]] void warn(const char *what, int code)
 {
     log::warning("baseband") << what << " answered " << code;
+}
+
+// A carrier off the chip did not take at once: each try's answer (-1 for
+// none), whether the chip then had data waiting for us, and how many
+// requests in a row it has left unanswered or refused.
+// What a request's wait took in, as "type/length first bytes..last two"
+// per packet; a line holds five.
+[[gnu::noinline, gnu::cold]] void logWait(const char *what, const Sct3258::WaitTrace &w)
+{
+    constexpr std::size_t Shown = 5;
+    auto line = log::info("baseband");
+    line << what << "; " << static_cast<int>(w.count) << " packets";
+    for (std::size_t i = 0; i < w.count && i < Shown; ++i) {
+        const auto &e = w.entries[i];
+        line << " |" << lib::hex(e.type, 2) << '/' << e.length;
+        for (std::size_t k = 0; k < 2 && k < e.length; ++k) {
+            line << ' ' << lib::hex(e.first[k], 2);
+        }
+        if (e.length > 2) {
+            line << ".." << lib::hex(e.last[0], 2) << ' ' << lib::hex(e.last[1], 2);
+        }
+    }
+    if (w.count > Shown) {
+        line << " +" << static_cast<int>(w.count - Shown);
+    }
+}
+
+[[gnu::noinline, gnu::cold]] void logCarrierOff(int first, int second, bool waiting, int inRow)
+{
+    auto line = second == 0 ? log::info("baseband") : log::warning("baseband");
+    line << (second == 0 ? "carrier off taken on the second try" : "carrier off not taken") << "; answers " << first
+         << ", " << second << ", data waiting " << (waiting ? "yes" : "no") << ", refused in a row " << inRow;
 }
 
 [[gnu::noinline, gnu::cold]] void logSpeakerGain(const std::array<std::uint8_t, 2> &gain)
@@ -602,13 +636,20 @@ std::uint8_t Sct3258Baseband::carrierReady() const
 bool Sct3258Baseband::leaveReceive()
 {
     // No carrier any more: the chip is told before it transmits, retunes or
-    // idles.
+    // idles. The chip answers within 40 ms, else the packet counts as lost
+    // and is sent again (Packet Interface 1.1.6).
     const std::uint8_t carrier[] = {Sct3258::CarrierReady, 0};
-    if (m_chip.control(carrier, SwitchMs) != 0) {
-        warn("carrier off not taken");
-        return false;
+    const int first = m_chip.control(carrier, CarrierOffMs);
+    if (first == 0) {
+        if (m_chip.lastWait().answerMarkedFarEnd) {
+            logWait("carrier off answered as a far-end report", m_chip.lastWait());
+        }
+        return true;
     }
-    return true;
+    logWait("carrier off unanswered", m_chip.lastWait());
+    const int second = m_chip.control(carrier, SwitchMs);
+    logCarrierOff(first, second, m_chip.dataWaiting(), m_chip.refusedInRow());
+    return second == 0;
 }
 
 bool Sct3258Baseband::enterTransmit()
