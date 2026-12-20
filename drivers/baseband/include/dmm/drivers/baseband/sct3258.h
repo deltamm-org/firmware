@@ -206,6 +206,27 @@ public:
     /// instead of taking the command; any taken command clears it.
     int refusedInRow() const { return m_refusedInRow; }
 
+    /// What the last request's wait took in, for a log when it went
+    /// unanswered or was answered in an unusual way: each packet's type,
+    /// length, first bytes and last two bytes.
+    struct WaitTrace
+    {
+        struct Entry
+        {
+            std::uint8_t type = 0;
+            std::uint16_t length = 0;
+            std::uint8_t first[3]{};
+            std::uint8_t last[2]{};
+        };
+        static constexpr std::size_t MaxEntries = 8;
+        std::uint8_t count = 0;
+        /// The answer came marked as a far-end report, as the chip marks
+        /// it after an event the command brought.
+        bool answerMarkedFarEnd = false;
+        Entry entries[MaxEntries]{};
+    };
+    const WaitTrace &lastWait() const { return m_wait; }
+
     /// A packet the chip sent on its own: what it received from the far
     /// end, an event, or the note that everything queued has gone out.
     static bool isReport(const Packet &packet);
@@ -219,6 +240,8 @@ public:
 private:
     int m_lastFrameReply = -1;
     int m_refusedInRow = 0;
+    WaitTrace m_wait;
+    void trace(const Packet &packet);
     struct Report
     {
         std::uint8_t type;
