@@ -198,34 +198,30 @@ using ValueText = lib::StaticString<32>;
 /// @p value of @p item as a row shows it.
 ValueText valueText(Item item, std::int32_t value);
 
-/// The values one item can take, each with its text and an optional note.
+/// The values one item can take, each with its text.
 class Choices
 {
 public:
     static constexpr std::size_t MaxChoices = services::CodeplugSource::MaxRoamingZones;
     // 16 characters, kept packed (services::packText()).
     static constexpr std::size_t TextBytes = 17;
-    static constexpr std::size_t NoteBytes = 9;
     /// A choice's text as UTF-8.
     using Text = lib::StaticString<2 * (TextBytes - 1)>;
 
     void clear() { m_count = 0; }
-    /// Cut to fit: keep @p text to 16 characters and @p note to 8.
-    void add(std::int32_t value, std::string_view text, std::string_view note = {});
+    /// Cut to fit: keep @p text to 16 characters.
+    void add(std::int32_t value, std::string_view text);
     std::size_t size() const { return m_count; }
     std::int32_t value(std::size_t i) const { return m_value[i]; }
     Text text(std::size_t i) const;
     /// How many characters text(@p i) has.
     std::size_t textLength(std::size_t i) const { return std::string_view(m_text[i]).size(); }
-    std::string_view note(std::size_t i) const { return m_note[i]; }
-    bool hasNotes() const;
     /// The place of @p value, or size() when it is not one of them.
     std::size_t find(std::int32_t value) const;
 
 private:
     std::int32_t m_value[MaxChoices] = {};
     char m_text[MaxChoices][TextBytes] = {};
-    char m_note[MaxChoices][NoteBytes] = {};
     std::size_t m_count = 0;
 };
 
@@ -238,13 +234,11 @@ bool listChoices(Item item, Choices &out);
 void addInUse(Item item, std::int32_t inUse, Choices &out);
 
 /// How a value screen shows its choices: up to four as large buttons, more
-/// as one large value with its place on a scale, or a list where they
-/// carry notes.
+/// as one large value with its place on a scale.
 enum class Style : std::uint8_t
 {
     Buttons,
     Spinner,
-    List,
 };
 Style styleOf(const Choices &choices);
 

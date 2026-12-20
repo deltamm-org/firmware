@@ -240,21 +240,6 @@ void drawSpinner(Display &d, const menu::Choices &choices, std::size_t cursor, s
     fillArea(d, 0, inUseY + Body.height, w, bodyEnd - inUseY - Body.height, p::Ground);
 }
 
-// Choices with notes as a list, the note as the row's value.
-void drawChoiceList(Display &d, const menu::Choices &choices, std::size_t cursor)
-{
-    ListRow rows[ListRows];
-    static menu::Choices::Text text[ListRows];
-    const std::size_t first = firstShown(cursor, choices.size(), ListRows);
-    std::size_t n = 0;
-    for (; n < std::size(rows) && first + n < choices.size(); ++n) {
-        text[n] = choices.text(first + n);
-        rows[n] = {text[n].view(), choices.note(first + n)};
-    }
-    const int end = drawRows(d, std::span(rows, n), first, choices.size(), cursor, ListRows);
-    fillArea(d, 0, end, d.width(), d.height() - StandbyScreen::HintH - end, p::Ground);
-}
-
 } // namespace
 
 std::size_t firstShown(std::size_t cursor, std::size_t count, int rows)
@@ -300,9 +285,6 @@ void drawValueScreen(Display &d, std::string_view title, const menu::Choices &ch
         break;
     case menu::Style::Spinner:
         drawSpinner(d, choices, cursor, inUse);
-        break;
-    case menu::Style::List:
-        drawChoiceList(d, choices, cursor);
         break;
     }
     drawHintBar(d, hint);
