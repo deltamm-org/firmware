@@ -499,6 +499,23 @@ TEST_CASE("a digital channel roams unless its exclusion bit is set")
     CHECK_FALSE(dmm::services::decodeChannel(r)->roaming);
 }
 
+TEST_CASE("a direct channel never roams, whatever its roaming bit")
+{
+    auto r = sampleRecord();
+    r[8] = static_cast<std::uint8_t>((r[8] & ~3) | 1); // digital, minus offset
+    r[0x34] = 0x00;
+    auto c = dmm::services::decodeChannel(r);
+    REQUIRE(c);
+    CHECK_FALSE(c->direct());
+    CHECK(c->roams());
+    r[8] = static_cast<std::uint8_t>(r[8] & ~(3 << 6)); // simplex
+    c = dmm::services::decodeChannel(r);
+    REQUIRE(c);
+    CHECK(c->direct());
+    CHECK(c->roaming);
+    CHECK_FALSE(c->roams());
+}
+
 TEST_CASE("settings: roaming and the side keys")
 {
     using dmm::services::KeyFunction;

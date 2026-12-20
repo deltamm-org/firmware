@@ -510,12 +510,17 @@ void loadRoamingSites()
         return roamingSites;
     });
 }
-// Why the channel in use does not roam: roaming is for DMR channels, it
-// needs repeaters in the roaming zone, and the channel must be set to.
+// Why the channel in use does not roam: roaming is for DMR channels
+// through a repeater, it needs repeaters in the roaming zone, and the
+// channel must be set to.
 std::string_view notRoamingText()
 {
-    if (channels != nullptr && channels->current() && !channels->current()->digital()) {
+    const Channel *ch = channels != nullptr && channels->current() ? &*channels->current() : nullptr;
+    if (ch != nullptr && !ch->digital()) {
         return "DMR only";
+    }
+    if (ch != nullptr && ch->direct()) {
+        return "Direct";
     }
     return roamingSites == 0 ? "No zone" : "Not set";
 }
@@ -990,7 +995,7 @@ void uiMain(void *)
         r.centivolts = (batteryState.millivolts + 5) / 10;
         r.batteryLow = batteryState.low;
         const Channel *ch = channels != nullptr && channels->current() ? &*channels->current() : nullptr;
-        s.roaming = ch != nullptr && ch->digital() && ch->roaming && roamingSites > 0;
+        s.roaming = ch != nullptr && ch->roams() && roamingSites > 0;
         s.roamSearching = roam.searching;
         s.roamNotHeard = roam.lost;
         s.roamHz = roam.receiveHz;
@@ -1056,7 +1061,7 @@ void uiMain(void *)
         c.targetId = heard.destination;
         c.callerHeadline = heard.caller;
         const std::optional<Channel> ch = channels != nullptr ? channels->current() : std::nullopt;
-        if (ch && ch->receiveHz != ch->transmitHz) {
+        if (ch && !ch->direct()) {
             c.slot = ch->dmr.slot;
         }
         callChannel[0] = '\0';
@@ -1325,7 +1330,7 @@ void uiMain(void *)
         log::info("ui") << (ok ? "" : "not found; ") << "zone " << static_cast<int>(channels->zone()) << " ("
                         << channels->zoneName() << "), channel " << channels->position() << " of "
                         << channels->zoneSize() << ": " << (c ? c->name : "-") << ", " << (c ? c->receiveHz / 1000 : 0)
-                        << " kHz" << (c && c->roaming ? ", roaming" : "");
+                        << " kHz" << (c && c->roams() ? ", roaming" : "");
     };
     // The channel, or in the VFO its frequency, @p moved steps on, as the
     // channel knob turns it.

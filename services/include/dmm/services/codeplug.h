@@ -74,8 +74,8 @@ struct Channel
     TransmitPermit transmitPermit = TransmitPermit::Always;
     /// Used on digital channels.
     dmr::ChannelSettings dmr;
-    /// Digital: works through whichever repeater of the roaming zone is in
-    /// use, which gives the frequencies and colour code.
+    /// The codeplug's roaming setting, digital channels only; roams() says
+    /// whether the channel takes part.
     bool roaming = false;
     /// UTF-8, zero-terminated.
     char name[NameBytes + 1] = {};
@@ -84,6 +84,14 @@ struct Channel
     bool analog() const { return mode == ChannelMode::Analog || mode == ChannelMode::AnalogDigital; }
     /// Transmits and receives DMR.
     bool digital() const { return !analog(); }
+    /// Receives and transmits on one frequency: radio to radio, with no
+    /// repeater.
+    bool direct() const { return receiveHz == transmitHz; }
+    /// Works through whichever repeater of the roaming zone is in use, which
+    /// gives the frequencies and colour code: a digital channel with roaming
+    /// on. Roaming moves between repeaters, so a direct channel never roams,
+    /// whatever the codeplug says.
+    bool roams() const { return digital() && roaming && !direct(); }
 };
 
 /// What a programmable key does.

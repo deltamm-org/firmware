@@ -1644,9 +1644,7 @@ void applyChannel(const UseChannel &u)
     fmChannel = services::FmChannel{c.receiveHz, c.transmitHz, c.wide && c.analog(),
         toneSquelch ? c.receiveTone : services::Tone{}, c.analog() ? c.transmitTone : services::Tone{}, c.digital()};
     dmrSettings = c.dmr;
-    // A digital channel works through a repeater when it receives and
-    // transmits on different frequencies.
-    dmrRepeater = c.receiveHz != c.transmitHz;
+    dmrRepeater = !c.direct();
     transmitHz = c.transmitHz;
     transmitTone = c.transmitTone;
     powerLevel = c.power;

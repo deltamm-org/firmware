@@ -30,11 +30,11 @@ directory. PTT wakes an idle repeater and calls the channel's contact.
 Direct (simplex) calls, voice enhancement and the shaped amplifier
 keying at High and Turbo are implemented, not yet tested on the radio.
 
-**Roaming.** A DMR channel with roaming on works through a repeater of
-the codeplug's roaming zone, so one channel per talkgroup covers a whole
-network. With auto roaming on, between calls the radio learns the
-repeaters' beacons, visits the others briefly to keep their levels, and
-moves to a clearly better repeater by itself.
+**Roaming.** A DMR repeater channel with roaming on works through a
+repeater of the codeplug's roaming zone, so one channel per talkgroup
+covers a whole network. With auto roaming on, between calls the radio
+learns the repeaters' beacons, visits the others briefly to keep their
+levels, and moves to a clearly better repeater by itself.
 Searches, on a side key set to roaming or when PTT finds no repeater,
 try the most likely repeaters first. The codeplug's repeater range check
 is followed. Menu > Roaming sets auto roaming and the roaming zone, and

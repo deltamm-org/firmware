@@ -621,7 +621,7 @@ bool newZoneWaiting()
 void useChannel(const services::Channel &c, bool chosen)
 {
     takeNewZone();
-    roamingChannel = c.digital() && c.roaming && sitesKnown() > 0;
+    roamingChannel = c.roams() && sitesKnown() > 0;
     sitesLock.lock();
     ownRepeater = {c.receiveHz, c.transmitHz, c.dmr.colourCode};
     const int ownPosition = roaming::ownSite(std::span<const services::RoamingSite>(sites, siteCount), ownRepeater);

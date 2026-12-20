@@ -70,8 +70,13 @@ same contact, one channel on slot 1 and one on slot 2. The slot always
 comes from the channel, never from the repeater, so pick the channel
 whose slot the repeater in use carries the talkgroup on.
 
-Channels you never want to roam, such as simplex or hotspot channels,
-get roaming off.
+A direct (simplex) channel, which receives and transmits on one
+frequency, never roams, whatever its roaming setting: roaming moves
+between repeaters. Other channels you never want to roam, such as a
+duplex hotspot's, get roaming off. QDMR versions without the fix in
+https://github.com/hmatuschek/qdmr/pull/1036 write every digital channel
+with roaming on; after such a write, turn the channel's roaming option
+off in the CPS.
 
 ### 4. A side key for searching
 
@@ -201,8 +206,8 @@ settings:
   `In use`, `Not used`, or `None` when the channel's pair is not in the
   roaming zone), then each pair heard by its roaming channel's name,
   with its level and how long ago, a pointer marking the one in use; on
-  an FM channel it reads `DMR only`.
-- On an FM channel the key says `Not roaming`.
+  an FM channel it reads `DMR only`, on a direct channel `Direct`.
+- On an FM or direct channel the key says `Not roaming`.
 
 ## Notes
 
