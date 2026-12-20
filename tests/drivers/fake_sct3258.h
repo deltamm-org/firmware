@@ -35,6 +35,12 @@ public:
     /// lateUs of waiting, counted by wait(). One reply is held at a time.
     std::uint8_t lateField = 0;
     unsigned lateUs = 0;
+    /// Only the next such reply is late: lateField is cleared once it is
+    /// held, so a request after it is answered at once.
+    bool lateOnce = false;
+    /// The next control reply comes marked as a far-end report, as the
+    /// chip marks it after an event the command brought; used once.
+    bool farEndAnswer = false;
 
     /// Time passing on the host's side; a late reply goes out once it is due.
     void wait(unsigned us)
@@ -145,6 +151,13 @@ private:
             m_late.assign(m_out.begin() + static_cast<std::ptrdiff_t>(before), m_out.end());
             m_out.resize(before);
             m_lateLeftUs = lateUs;
+            if (lateOnce) {
+                lateField = 0;
+                lateOnce = false;
+            }
+        } else if (farEndAnswer && type == 0x00) {
+            farEndAnswer = false;
+            queue(0x30, {field, 0x00});
         } else {
             queue(0x00, {field, 0x00});
         }
