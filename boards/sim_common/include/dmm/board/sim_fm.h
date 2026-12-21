@@ -21,20 +21,27 @@ public:
     {
         dmm::services::log::info("sim") << "receive " << channel.receiveHz << " Hz, squelch " << squelchLevel;
         m_mode = Mode::Receive;
+        m_asleep = false;
         return nullptr;
     }
     const char *transmit(const dmm::services::FmChannel &channel, dmm::services::PowerLevel)
     {
         dmm::services::log::info("sim") << "transmit " << channel.transmitHz << " Hz";
         m_mode = Mode::Transmit;
+        m_asleep = false;
         return nullptr;
     }
-    void endTransmit() { m_mode = Mode::Idle; }
-    void idle() { m_mode = Mode::Idle; }
-    void sleepReceiver() { m_asleep = m_mode == Mode::Receive; }
+    void endTransmit() { idle(); }
+    void idle()
+    {
+        m_mode = Mode::Idle;
+        m_asleep = false;
+    }
+    // Asleep, the receiver is not receiving, as on a radio.
+    void sleepReceiver() { m_asleep = m_asleep || m_mode == Mode::Receive; }
     void wakeReceiver() { m_asleep = false; }
     bool receiverAsleep() const { return m_asleep; }
-    bool receiving() const { return m_mode == Mode::Receive; }
+    bool receiving() const { return m_mode == Mode::Receive && !m_asleep; }
     bool transmitting() const { return m_mode == Mode::Transmit; }
     dmm::services::FmReceiveStatus status() { return {}; }
     void keepLocked() {}

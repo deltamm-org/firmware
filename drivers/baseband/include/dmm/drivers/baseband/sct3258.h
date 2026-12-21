@@ -112,7 +112,8 @@ public:
     static constexpr std::uint8_t WorkTransmit = 2;
 
     // CHIP_LOWPWR values: the idle mode halts the chip's processor clock
-    // and keeps its state.
+    // and keeps its state; any command wakes it. Normal runs it again.
+    static constexpr std::uint8_t LowPowerNormal = 0x00;
     static constexpr std::uint8_t LowPowerIdle = 0x04;
     static constexpr std::uint8_t LowPowerCodecOff = 0x10;
 
@@ -161,18 +162,36 @@ public:
     /// Waits up to @p timeoutMs for the next packet from the chip.
     bool receive(Packet &out, unsigned timeoutMs);
 
+    /// How long a request waits for the chip's reply by default.
+    static constexpr unsigned ReplyMs = 100;
+
+    /// Tells whether @p reply answers the packet of @p fields sent; one that
+    /// does not is a late answer to an earlier packet.
+    using ReplyCheck = bool (*)(const Packet &reply, std::span<const std::uint8_t> fields);
+
     /// Sends a packet and waits for the chip's reply to it. Reports that
-    /// arrive meanwhile are kept for nextReport().
-    bool request(std::uint8_t type, std::span<const std::uint8_t> fields, Packet &reply, unsigned timeoutMs = 100);
+    /// arrive meanwhile are kept for nextReport(). With @p isAnswer, other
+    /// replies are dropped as late ones to earlier packets, and the wait
+    /// goes on.
+    bool request(std::uint8_t type, std::span<const std::uint8_t> fields, Packet &reply, unsigned timeoutMs = ReplyMs,
+        ReplyCheck isAnswer = nullptr);
 
     /// A query field (QueryProduct...) as text; false if not answered.
     bool queryText(std::uint8_t field, char *text, std::size_t capacity);
 
     /// Sends a control field and checks the chip's answer: the same field
     /// with status 0. Returns the status, or -1 without an answer.
-    int control(std::span<const std::uint8_t> fields, unsigned timeoutMs = 100);
+    int control(std::span<const std::uint8_t> fields, unsigned timeoutMs = ReplyMs);
+    /// Puts the chip into its idle with the codec powered down. The next
+    /// packet sent to it wakes it first. The chip answers only once woken,
+    /// so this cannot tell whether it was taken: always true.
+    bool rest();
+    /// Wakes a resting chip now, codec included; one awake is left as it
+    /// is. False if the chip did not take the wake.
+    bool wake();
+    bool resting() const { return m_resting; }
     /// As control(), in a packet of @p type (TypeDmr for DMR fields).
-    int control(std::uint8_t type, std::span<const std::uint8_t> fields, unsigned timeoutMs = 100);
+    int control(std::uint8_t type, std::span<const std::uint8_t> fields, unsigned timeoutMs = ReplyMs);
 
     /// Writes one external codec register through the chip (page, register,
     /// value). The chip passes the fields (a zero, page, register, value, two
@@ -196,6 +215,27 @@ public:
     /// instead of taking the command; any taken command clears it.
     int refusedInRow() const { return m_refusedInRow; }
 
+    /// What the last request's wait took in, for a log when it went
+    /// unanswered or was answered in an unusual way: each packet's type,
+    /// length, first bytes and last two bytes.
+    struct WaitTrace
+    {
+        struct Entry
+        {
+            std::uint8_t type = 0;
+            std::uint16_t length = 0;
+            std::uint8_t first[3]{};
+            std::uint8_t last[2]{};
+        };
+        static constexpr std::size_t MaxEntries = 8;
+        std::uint8_t count = 0;
+        /// The answer came marked as a far-end report, as the chip marks
+        /// it after an event the command brought.
+        bool answerMarkedFarEnd = false;
+        Entry entries[MaxEntries]{};
+    };
+    const WaitTrace &lastWait() const { return m_wait; }
+
     /// A packet the chip sent on its own: what it received from the far
     /// end, an event, or the note that everything queued has gone out.
     static bool isReport(const Packet &packet);
@@ -208,7 +248,12 @@ public:
 
 private:
     int m_lastFrameReply = -1;
+    bool m_resting = false;
+    // The wake's own answer, after the late one to the rest.
+    static constexpr unsigned WakeAnswerMs = 20;
     int m_refusedInRow = 0;
+    WaitTrace m_wait;
+    void trace(const Packet &packet);
     struct Report
     {
         std::uint8_t type;

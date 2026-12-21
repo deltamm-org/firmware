@@ -150,10 +150,13 @@ TEST_CASE("the squelch gate needs three polls either way")
     CHECK(Rda1846Transceiver::squelchOpenNoiseDb(false, 1) == 50);
 
     SquelchGate g;
+    CHECK_FALSE(g.rising());
     CHECK_FALSE(g.update(true));
+    CHECK(g.rising());
     CHECK_FALSE(g.update(true));
     CHECK(g.update(true));
-    CHECK(g.update(false)); // one dropout changes nothing
+    CHECK_FALSE(g.rising()); // open: no longer rising
+    CHECK(g.update(false));  // one dropout changes nothing
     CHECK(g.update(true));
     CHECK(g.update(false));
     CHECK(g.update(false));
@@ -273,7 +276,7 @@ TEST_CASE("a sleeping receiver keeps its tuning and wakes on the same front end"
     fm.sleepReceiver();
     CHECK(fm.receiverAsleep());
     CHECK_FALSE(fm.receiving());
-    CHECK(bus.registers[0x30] == 0x7006);
+    CHECK(bus.registers[0x30] == 0x7002);          // deep sleep
     CHECK(gpioField(bus.registers[0x1F], 4) == 2); // VHF front end off
     CHECK(gpioField(bus.registers[0x1F], 0) == 2);
 
@@ -288,8 +291,33 @@ TEST_CASE("a sleeping receiver keeps its tuning and wakes on the same front end"
     fm.sleepReceiver();
     fm.idle();
     CHECK_FALSE(fm.receiverAsleep());
-    fm.wakeReceiver(); // idle wins
+    CHECK(bus.registers[0x30] == 0x7006); // powered again
+    fm.wakeReceiver();                    // idle wins
     CHECK_FALSE(fm.receiving());
+
+    // Tuning anew or transmitting from sleep powers the chip up first.
+    fm.sleepReceiver();
+    REQUIRE(fm.receive(FmChannel{145'500'000, 0, true, {}, {}, false}, 1) == nullptr);
+    CHECK_FALSE(fm.receiverAsleep());
+    CHECK(fm.receiving());
+    CHECK(bus.registers[0x30] == 0x7026);
+    fm.sleepReceiver();
+    REQUIRE(fm.transmit(FmChannel{145'500'000, 145'500'000, true, {}, {}, false}, dmm::services::PowerLevel::Low) == nullptr);
+    CHECK_FALSE(fm.receiverAsleep());
+    CHECK(fm.transmitting());
+    CHECK(bus.registers[0x30] == 0x7046);
+    fm.endTransmit();
+
+    // With the GPS receiver's supply on a chip pin switched on, the chip
+    // only idles, so the pin keeps its level.
+    REQUIRE(fm.receive(FmChannel{145'500'000, 0, true, {}, {}, false}, 1) == nullptr);
+    fm.setGpsPower(true);
+    fm.sleepReceiver();
+    CHECK(fm.receiverAsleep());
+    CHECK(bus.registers[0x30] == 0x7006);
+    fm.wakeReceiver();
+    CHECK(bus.registers[0x30] == 0x7026);
+    fm.setGpsPower(false);
 }
 
 TEST_CASE("a lost synthesizer lock is put right while receiving, at most every 100 ms")

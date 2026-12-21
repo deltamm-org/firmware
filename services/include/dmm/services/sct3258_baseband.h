@@ -129,6 +129,14 @@ public:
     bool nextEvent(dmr::Event &event);
     /// False unless the digital reception is set up and the chip took it.
     bool searchSlot(int slot);
+    /// False unless the digital reception is set up and the chip took it.
+    bool stopListening();
+    /// False unless the digital reception is set up and the chip took it.
+    bool listenAgain();
+    /// False unless the chip runs.
+    bool rest();
+    /// False unless the chip runs and took the wake.
+    bool wake();
     bool startDigitalCall(const dmr::ChannelSettings &settings, const dmr::FullLc &lc, std::uint32_t transmitHz, bool timed,
         PowerLevel level);
     bool endDigitalCall(const dmr::ChannelSettings &settings, const dmr::FullLc &lc);
@@ -160,6 +168,8 @@ private:
     void sendTransmitTrims(std::uint32_t transmitHz, PowerLevel level);
     /// Tells the chip the carrier is gone, then puts it in transmit mode.
     bool leaveReceive();
+    /// The carrier ready value for this board's demodulator.
+    std::uint8_t carrierReady() const;
     bool enterTransmit();
     /// The codec's receive levels for the current mode.
     std::span<const CodecWrite> receiveWrites() const;
@@ -181,6 +191,9 @@ private:
     // The digital receive settings the chip has, so that a retune sends only
     // what changed; m_digitalSet false: send them all.
     bool m_digitalSet = false;
+    // A digital reception rested since it last listened: it is set to
+    // receive again before it listens.
+    bool m_rested = false;
     std::optional<DigitalTrims> m_digitalTrimsSent;
     std::uint8_t m_colourCodeSent = 0;
 };

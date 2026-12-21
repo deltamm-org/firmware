@@ -70,9 +70,10 @@ On a radio, `os/` sits on the FreeRTOS kernel with static allocation only:
 every task, stack and queue is a static object and the kernel has no heap.
 The tick is 1 kHz. The idle task sleeps the CPU until the next interrupt,
 and power saving is part of each feature from the start: every task waits
-on a queue or timer, and anything that needs the receiver holds a named
-stay-awake reason. Periodic work uses `os::sleepUntil` with its own period, which
-keeps loops drift-free.
+on a queue or timer, work that keeps the radio busy holds a named
+stay-awake reason, and the receiver follows battery save's own rules.
+Periodic work uses `os::sleepUntil` with its own period, which keeps loops
+drift-free.
 
 On the PC, the same `os/` API is implemented with Qt threads, so the
 simulator and tests run alike on Linux, Windows and macOS. Priorities are

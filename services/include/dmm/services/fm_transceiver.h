@@ -60,6 +60,8 @@ struct FmReceiveStatus
 /// - sleepReceiver(), wakeReceiver(), receiverAsleep(): battery save
 ///   switches the receiver and its front end off while receiving, keeping
 ///   the tuning; asleep until woken, or receive(), transmit() or idle().
+///   Asleep, receiving() is false and status() means nothing; waking, and
+///   any of those calls from sleep, may block for a few milliseconds.
 /// - receiving(), transmitting(), status(): what the receiver hears; the
 ///   carrier and the tone separately.
 /// - keepLocked(): called often while receiving; now and then checks the

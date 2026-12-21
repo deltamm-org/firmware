@@ -85,7 +85,6 @@ struct Fixed
 {
     std::int32_t value;
     std::string_view text;
-    std::string_view note = {};
 };
 constexpr Fixed OffOn[] = {{0, "Off"}, {1, "On"}};
 constexpr Fixed SquelchModes[] = {{static_cast<std::int32_t>(services::SquelchMode::Carrier), "Carrier"},
@@ -93,7 +92,7 @@ constexpr Fixed SquelchModes[] = {{static_cast<std::int32_t>(services::SquelchMo
 constexpr Fixed Powers[] = {{0, "Low"}, {1, "Mid"}, {2, "High"}, {3, "Turbo"}};
 constexpr Fixed LockCovers[] = {{0, "All"}, {1, "Keys+PTT"}, {2, "Keypad"}, {3, "Side+PTT"}};
 constexpr Fixed AutoLocks[] = {{0, "Off"}, {10, "10 s"}, {30, "30 s"}, {60, "60 s"}};
-constexpr Fixed BatterySaves[] = {{0, "Off"}, {1, "On", "150 ms"}, {2, "Fast wake", "70 ms"}};
+constexpr Fixed BatterySaves[] = {{0, "Off"}, {1, "On"}, {2, "Fast wake"}};
 namespace g = services::gps_systems;
 constexpr Fixed GpsSystems[] = {{g::Gps | g::Beidou, "GPS+BeiDou"}, {g::Gps, "GPS"}, {g::Beidou, "BeiDou"},
     {g::Gps | g::Glonass, "GPS+GLONASS"}, {g::Glonass, "GLONASS"}, {g::Beidou | g::Glonass, "BeiDou+GLONASS"},
@@ -187,16 +186,6 @@ ValueText zoneText(std::int32_t minutes)
         t << (minutes < 0 ? '-' : '+') << m / 60 << ':' << lib::zeroPadded(static_cast<std::uint32_t>(m % 60), 2);
     }
     return t;
-}
-
-template <std::size_t N>
-void copyText(char (&out)[N], std::string_view text)
-{
-    std::size_t n = 0;
-    for (; n < text.size() && n + 1 < N; ++n) {
-        out[n] = text[n];
-    }
-    out[n] = '\0';
 }
 
 } // namespace
@@ -549,14 +538,13 @@ ValueText valueText(Item item, std::int32_t value)
     return t;
 }
 
-void Choices::add(std::int32_t value, std::string_view text, std::string_view note)
+void Choices::add(std::int32_t value, std::string_view text)
 {
     if (m_count >= MaxChoices) {
         return;
     }
     m_value[m_count] = value;
     services::packText(m_text[m_count], text);
-    copyText(m_note[m_count], note);
     ++m_count;
 }
 
@@ -564,16 +552,6 @@ Choices::Text Choices::text(std::size_t i) const
 {
     char utf8[Text::capacity() + 1];
     return Text(services::unpackText(utf8, m_text[i]));
-}
-
-bool Choices::hasNotes() const
-{
-    for (std::size_t i = 0; i < m_count; ++i) {
-        if (m_note[i][0] != '\0') {
-            return true;
-        }
-    }
-    return false;
 }
 
 std::size_t Choices::find(std::int32_t value) const
@@ -616,7 +594,7 @@ bool listChoices(Item item, Choices &out)
         break;
     }
     for (const Fixed &f : fixedChoices(item)) {
-        out.add(f.value, f.text, f.note);
+        out.add(f.value, f.text);
     }
     return true;
 }
@@ -630,9 +608,6 @@ void addInUse(Item item, std::int32_t inUse, Choices &out)
 
 Style styleOf(const Choices &choices)
 {
-    if (choices.hasNotes()) {
-        return Style::List;
-    }
     return choices.size() <= 4 ? Style::Buttons : Style::Spinner;
 }
 

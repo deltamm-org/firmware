@@ -25,12 +25,17 @@ constexpr std::uint8_t ProcessAnalog = Sct3258::ProcessAnalog;
 // reverse channel (repeaters work with it too), no voice delay; four good
 // access channel bursts before the slot counts as verified, so one burst
 // misread from noise cannot lock a wrong slot timing; three repeated LC
-// headers; every CSBK and idle burst reported (beacons are idle bursts).
-// Bit 6 of the second and fourth bytes and bit 3 of the last byte are set
-// too.
-constexpr std::uint8_t CallOptions[] = {Sct3258::DmrCallOption, 0x41, 0x40, 0x43, 0x4C, 0x08};
+// headers; every CSBK and idle burst reported (beacons are idle bursts),
+// and every LC header, also one the same as the last: otherwise an over
+// with the caller and target of the one before loses its header. That is
+// bit 0 of the fourth byte, measured: bit 1 repeats instead each
+// terminator through a repeater's hang time. Bit 6 of the second and
+// fourth bytes and bit 3 of the last byte are set too.
+constexpr std::uint8_t CallOptions[] = {Sct3258::DmrCallOption, 0x41, 0x40, 0x43, 0x4D, 0x08};
 // How long the chip may take to switch between receive and transmit.
 constexpr unsigned SwitchMs = 500;
+// The first wait for a carrier off: the chip's 40 ms answer time and a margin.
+constexpr unsigned CarrierOffMs = 50;
 // The first frame after the switch to transmit: how often it is handed
 // over and how long each wait for the chip to take it.
 constexpr int FirstFrameTries = 4;
@@ -93,6 +98,38 @@ constexpr unsigned VocoderSelectMs = 3500;
 [[gnu::noinline, gnu::cold]] void warn(const char *what, int code)
 {
     log::warning("baseband") << what << " answered " << code;
+}
+
+// A carrier off the chip did not take at once: each try's answer (-1 for
+// none), whether the chip then had data waiting for us, and how many
+// requests in a row it has left unanswered or refused.
+// What a request's wait took in, as "type/length first bytes..last two"
+// per packet; a line holds five.
+[[gnu::noinline, gnu::cold]] void logWait(const char *what, const Sct3258::WaitTrace &w)
+{
+    constexpr std::size_t Shown = 5;
+    auto line = log::info("baseband");
+    line << what << "; " << static_cast<int>(w.count) << " packets";
+    for (std::size_t i = 0; i < w.count && i < Shown; ++i) {
+        const auto &e = w.entries[i];
+        line << " |" << lib::hex(e.type, 2) << '/' << e.length;
+        for (std::size_t k = 0; k < 2 && k < e.length; ++k) {
+            line << ' ' << lib::hex(e.first[k], 2);
+        }
+        if (e.length > 2) {
+            line << ".." << lib::hex(e.last[0], 2) << ' ' << lib::hex(e.last[1], 2);
+        }
+    }
+    if (w.count > Shown) {
+        line << " +" << static_cast<int>(w.count - Shown);
+    }
+}
+
+[[gnu::noinline, gnu::cold]] void logCarrierOff(int first, int second, bool waiting, int inRow)
+{
+    auto line = second == 0 ? log::info("baseband") : log::warning("baseband");
+    line << (second == 0 ? "carrier off taken on the second try" : "carrier off not taken") << "; answers " << first
+         << ", " << second << ", data waiting " << (waiting ? "yes" : "no") << ", refused in a row " << inRow;
 }
 
 [[gnu::noinline, gnu::cold]] void logSpeakerGain(const std::array<std::uint8_t, 2> &gain)
@@ -162,6 +199,7 @@ bool Sct3258Baseband::start()
 {
     // Anything else the chip is told may change its receive set-up.
     m_digitalSet = false;
+    m_rested = false;
     m_info = {};
     if (m_blob.empty()) {
         return fail("this build has no boot program (configure with DMM_STOCK_FIRMWARE)");
@@ -382,8 +420,7 @@ bool Sct3258Baseband::setDigital(
     // slot's calls would reach the vocoder too. Direct: both slots.
     const std::uint8_t slot[] = {Sct3258::DmrCallSlot, repeater ? static_cast<std::uint8_t>(settings.slot == 2 ? 2 : 1) : BothSlots};
     const std::uint8_t work[] = {Sct3258::WorkMode, Sct3258::WorkReceive, 0, 0};
-    const std::uint8_t carrier[] = {
-        Sct3258::CarrierReady, m_audio.demodulatorInverted ? CarrierReadyReversed : CarrierReady};
+    const std::uint8_t carrier[] = {Sct3258::CarrierReady, carrierReady()};
     if ((full || cc[1] != m_colourCodeSent) && m_chip.control(Sct3258::TypeDmr, cc) != 0) {
         return false;
     }
@@ -395,6 +432,7 @@ bool Sct3258Baseband::setDigital(
     // during the set-up came before it, from the reception left.
     m_chip.dropReports();
     m_digitalSet = true;
+    m_rested = false;
     m_digitalTrimsSent = trims;
     m_colourCodeSent = cc[1];
     return true;
@@ -590,16 +628,28 @@ bool Sct3258Baseband::sendFirstFrame(std::uint8_t colourCode, std::uint8_t prope
     return false;
 }
 
+std::uint8_t Sct3258Baseband::carrierReady() const
+{
+    return m_audio.demodulatorInverted ? CarrierReadyReversed : CarrierReady;
+}
+
 bool Sct3258Baseband::leaveReceive()
 {
     // No carrier any more: the chip is told before it transmits, retunes or
-    // idles.
+    // idles. The chip answers within 40 ms, else the packet counts as lost
+    // and is sent again (Packet Interface 1.1.6).
     const std::uint8_t carrier[] = {Sct3258::CarrierReady, 0};
-    if (m_chip.control(carrier, SwitchMs) != 0) {
-        warn("carrier off not taken");
-        return false;
+    const int first = m_chip.control(carrier, CarrierOffMs);
+    if (first == 0) {
+        if (m_chip.lastWait().answerMarkedFarEnd) {
+            logWait("carrier off answered as a far-end report", m_chip.lastWait());
+        }
+        return true;
     }
-    return true;
+    logWait("carrier off unanswered", m_chip.lastWait());
+    const int second = m_chip.control(carrier, SwitchMs);
+    logCarrierOff(first, second, m_chip.dataWaiting(), m_chip.refusedInRow());
+    return second == 0;
 }
 
 bool Sct3258Baseband::enterTransmit()
@@ -629,10 +679,59 @@ bool Sct3258Baseband::searchSlot(int slot)
     if (!m_info.running || !m_digitalSet) {
         return false;
     }
-    const std::uint8_t ready = m_audio.demodulatorInverted ? CarrierReadyReversed : CarrierReady;
     const std::uint8_t carrier[] = {
-        Sct3258::CarrierReady, static_cast<std::uint8_t>(ready | (slot == 2 ? CarrierSearchSlot2 : CarrierSearchSlot1))};
+        Sct3258::CarrierReady, static_cast<std::uint8_t>(carrierReady() | (slot == 2 ? CarrierSearchSlot2 : CarrierSearchSlot1))};
     return m_chip.control(carrier) == 0;
+}
+
+bool Sct3258Baseband::stopListening()
+{
+    // Carrier not ready: the chip takes the output of a receiver switched
+    // off for a carrier, and then reports none when a real one comes.
+    if (!m_info.running || !m_digitalSet) {
+        return false;
+    }
+    const std::uint8_t carrier[] = {Sct3258::CarrierReady, 0};
+    return m_chip.control(carrier) == 0;
+}
+
+bool Sct3258Baseband::rest()
+{
+    if (!m_info.running) {
+        return false;
+    }
+    m_chip.rest();
+    m_rested = m_digitalSet;
+    return true;
+}
+
+bool Sct3258Baseband::wake()
+{
+    return m_info.running && m_chip.wake();
+}
+
+bool Sct3258Baseband::listenAgain()
+{
+    if (!m_info.running || !m_digitalSet) {
+        return false;
+    }
+    // Woken from its idle, the chip receives again only once told to.
+    if (m_rested) {
+        const std::uint8_t work[] = {Sct3258::WorkMode, Sct3258::WorkReceive, 0, 0};
+        if (m_chip.control(work) != 0) {
+            return false;
+        }
+        m_rested = false;
+    }
+    // Carrier ready, as at the end of the set-up: the chip looks for a
+    // carrier and the slots' timing again.
+    const std::uint8_t carrier[] = {Sct3258::CarrierReady, carrierReady()};
+    if (m_chip.control(carrier) != 0) {
+        return false;
+    }
+    // Reports set aside during the request came from before it.
+    m_chip.dropReports();
+    return true;
 }
 
 bool Sct3258Baseband::setVoiceEnhancement(bool on)

@@ -274,7 +274,7 @@ TEST_CASE("digital receive: the old reception ends, then vocoder, layer 2, call 
     CHECK(chip.packets[4] == std::vector<std::uint8_t>{0x00, 0x1A, 0x02});
     CHECK(chip.packets[5] == std::vector<std::uint8_t>{0x00, 0x1D, 0xFF});
     CHECK(chip.packets[6] == std::vector<std::uint8_t>{0x00, 0x2F, 0x01});
-    CHECK(chip.packets[7] == std::vector<std::uint8_t>{0x08, 0x79, 0x41, 0x40, 0x43, 0x4C, 0x08});
+    CHECK(chip.packets[7] == std::vector<std::uint8_t>{0x08, 0x79, 0x41, 0x40, 0x43, 0x4D, 0x08});
     CHECK(chip.packets[8] == std::vector<std::uint8_t>{0x08, 0x77, 0x07});
     CHECK(chip.packets[9] == receive);
     CHECK(chip.packets[10] == std::vector<std::uint8_t>{0x08, 0x6F, 0x02}); // the channel's slot alone
@@ -351,10 +351,10 @@ TEST_CASE("stopping a reception waits for a slow carrier-off answer before idlin
     dmm::services::dmr::ChannelSettings settings;
     REQUIRE(baseband.setDigital(settings, 433'450'000, 433'450'000, false));
 
-    // The chip answers "no carrier" after 300 ms, as it can in digital
-    // receive; idle goes only once it has.
+    // The chip answers "no carrier" after 30 ms, inside its 40 ms; idle
+    // goes only once it has.
     chip.lateField = 0x19;
-    chip.lateUs = 300'000;
+    chip.lateUs = 30'000;
     chip.packets.clear();
     CHECK(baseband.stopReceiving());
     REQUIRE(chip.packets.size() == 2);
@@ -362,17 +362,46 @@ TEST_CASE("stopping a reception waits for a slow carrier-off answer before idlin
     CHECK(chip.packets[1] == std::vector<std::uint8_t>{0x00, 0x18, 0x00, 0x00, 0x00});
     CHECK(baseband.info().refusedInRow == 0);
 
-    // An answer that never comes, in digital receive: idle is not sent and
-    // the stop fails.
+    // An answer marked as a far-end report after the event the command
+    // brought is taken: no second try.
+    chip.lateField = 0;
+    REQUIRE(baseband.setDigital(settings, 433'450'000, 433'450'000, false));
+    chip.reportsBeforeReply = {{0x30, {0x1B, 0x0D}}};
+    chip.farEndAnswer = true;
+    chip.packets.clear();
+    CHECK(baseband.stopReceiving());
+    REQUIRE(chip.packets.size() == 2);
+    CHECK(chip.packets[0] == std::vector<std::uint8_t>{0x00, 0x19, 0x00});
+    CHECK(chip.packets[1] == std::vector<std::uint8_t>{0x00, 0x18, 0x00, 0x00, 0x00});
+    CHECK(baseband.info().refusedInRow == 0);
+
+    // A first try left unanswered past its wait: the carrier off is asked
+    // once more, taken, and idle follows; the first try's late answer is
+    // dropped.
+    chip.lateField = 0;
+    REQUIRE(baseband.setDigital(settings, 433'450'000, 433'450'000, false));
+    chip.lateField = 0x19;
+    chip.lateUs = 700'000;
+    chip.lateOnce = true;
+    chip.packets.clear();
+    CHECK(baseband.stopReceiving());
+    REQUIRE(chip.packets.size() == 3);
+    CHECK(chip.packets[0] == std::vector<std::uint8_t>{0x00, 0x19, 0x00});
+    CHECK(chip.packets[1] == std::vector<std::uint8_t>{0x00, 0x19, 0x00});
+    CHECK(chip.packets[2] == std::vector<std::uint8_t>{0x00, 0x18, 0x00, 0x00, 0x00});
+
+    // An answer that never comes, in digital receive: the carrier off is
+    // asked twice, idle is not sent and the stop fails.
     chip.lateField = 0;
     REQUIRE(baseband.setDigital(settings, 433'450'000, 433'450'000, false));
     chip.lateField = 0x19;
     chip.lateUs = 10'000'000;
     chip.packets.clear();
     CHECK_FALSE(baseband.stopReceiving());
-    REQUIRE(chip.packets.size() == 1);
+    REQUIRE(chip.packets.size() == 2);
     CHECK(chip.packets[0] == std::vector<std::uint8_t>{0x00, 0x19, 0x00});
-    CHECK(baseband.info().refusedInRow == 1);
+    CHECK(chip.packets[1] == std::vector<std::uint8_t>{0x00, 0x19, 0x00});
+    CHECK(baseband.info().refusedInRow == 2);
 
     // The next digital reception is set up in full, as the chip's state is
     // not known; taken, it clears the refusal.
@@ -415,6 +444,79 @@ TEST_CASE("a digital retune starts with no carrier heard: reports from before it
     REQUIRE(baseband.nextEvent(e));
     CHECK(e.kind == Kind::CarrierFound);
     CHECK_FALSE(baseband.nextEvent(e));
+}
+
+TEST_CASE("after a sleep the digital reception listens again, its set-up kept")
+{
+    FakeSct3258 chip;
+    FakeBoard board;
+    Sct3258 sct(chip, noDelay);
+    Sct3258Baseband baseband(sct, board, Blob, TestAudio, testTrims);
+    REQUIRE(baseband.start());
+    CHECK_FALSE(baseband.stopListening());
+    CHECK_FALSE(baseband.listenAgain());
+
+    dmm::services::dmr::ChannelSettings settings;
+    settings.slot = 1;
+    REQUIRE(baseband.setDigital(settings, 433'450'000, 433'450'000, true));
+    chip.packets.clear();
+    REQUIRE(baseband.stopListening());
+    REQUIRE(chip.packets.size() == 1);
+    CHECK(chip.packets[0] == std::vector<std::uint8_t>{0x00, 0x19, 0x00});
+    chip.packets.clear();
+    chip.reportsBeforeReply = {{0x30, {0x1B, 0x0C}}}; // a carrier from the sleep
+    REQUIRE(baseband.listenAgain());
+    REQUIRE(chip.packets.size() == 1);
+    CHECK(chip.packets[0] == std::vector<std::uint8_t>{0x00, 0x19, 0x01});
+    dmm::services::dmr::Event e;
+    CHECK_FALSE(baseband.nextEvent(e));
+    // Still set up: a retune with the same settings sends only the
+    // reception's restart.
+    chip.packets.clear();
+    REQUIRE(baseband.setDigital(settings, 433'450'000, 433'450'000, true));
+    CHECK(chip.packets.size() == 5);
+
+    REQUIRE(baseband.setCarrier(false));
+    CHECK_FALSE(baseband.stopListening());
+    CHECK_FALSE(baseband.listenAgain());
+}
+
+TEST_CASE("a rested chip wakes on FM; a rested digital reception is set to receive before it listens again")
+{
+    FakeSct3258 chip;
+    FakeBoard board;
+    Sct3258 sct(chip, noDelay);
+    Sct3258Baseband baseband(sct, board, Blob, TestAudio, testTrims);
+    REQUIRE(baseband.start());
+
+    // On FM the chip rests too, and wakes on its own order; nothing listens.
+    chip.packets.clear();
+    REQUIRE(baseband.rest());
+    REQUIRE(baseband.wake());
+    REQUIRE(chip.packets.size() == 2);
+    CHECK(chip.packets[0] == std::vector<std::uint8_t>{0x00, 0x15, 0x14});
+    CHECK(chip.packets[1] == std::vector<std::uint8_t>{0x00, 0x15, 0x00});
+    CHECK_FALSE(baseband.listenAgain());
+    chip.packets.clear();
+    REQUIRE(baseband.wake()); // awake already: nothing sent
+    CHECK(chip.packets.empty());
+
+    dmm::services::dmr::ChannelSettings settings;
+    settings.slot = 1;
+    REQUIRE(baseband.setDigital(settings, 433'450'000, 433'450'000, true));
+    REQUIRE(baseband.stopListening());
+    chip.packets.clear();
+    REQUIRE(baseband.rest());
+    REQUIRE(baseband.listenAgain());
+    REQUIRE(chip.packets.size() == 4);
+    CHECK(chip.packets[0] == std::vector<std::uint8_t>{0x00, 0x15, 0x14});
+    CHECK(chip.packets[1] == std::vector<std::uint8_t>{0x00, 0x15, 0x00});
+    CHECK(chip.packets[2] == std::vector<std::uint8_t>{0x00, 0x18, 0x01, 0x00, 0x00});
+    CHECK(chip.packets[3] == std::vector<std::uint8_t>{0x00, 0x19, 0x01});
+    // Without a rest in between, only the carrier.
+    chip.packets.clear();
+    REQUIRE(baseband.listenAgain());
+    CHECK(chip.packets.size() == 1);
 }
 
 TEST_CASE("the chip's reports become DMR events")

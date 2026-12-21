@@ -10,13 +10,13 @@
 
 namespace dmm::services::power {
 
-/// Why the radio must stay fully awake. Battery save may start only when
-/// none is held. Each user of the receiver, the CPU or the display holds
-/// its own reason while it needs it.
+/// Why the radio must stay fully awake. Each user of the CPU, the display
+/// or the transmitter holds its own reason while it needs it; what the
+/// receiver hears keeps it awake through battery save's own rules, which
+/// do not count the display.
 enum class AwakeReason : std::uint8_t
 {
     Transmit,
-    Carrier,
     Call,
     Scan,
     Tone,
@@ -40,5 +40,9 @@ void activity();
 /// Milliseconds since the last release or activity; 0 while any reason is
 /// held.
 os::Ticks idleForMs();
+
+/// The same with @p ignored not counted, held or released: for example
+/// battery save, which ignores the display.
+os::Ticks idleForMs(AwakeReason ignored);
 
 } // namespace dmm::services::power

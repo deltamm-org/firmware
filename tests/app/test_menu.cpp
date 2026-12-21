@@ -311,7 +311,7 @@ TEST_CASE("on a large value Up raises it, and a value with notes is a list")
 
     Choices c;
     listChoices(Item::BatterySave, c);
-    CHECK(styleOf(c) == Style::List);
+    CHECK(styleOf(c) == Style::Buttons);
     listChoices(Item::TimeZone, c);
     CHECK(styleOf(c) == Style::Spinner);
     CHECK(c.size() == 53);
