@@ -214,9 +214,10 @@ starts on its own repeater: the roaming zone's repeater with its
 frequencies and colour code, or its own frequencies when the zone has
 none such. Only a roaming channel that names the same repeater as the
 roaming channel chosen before it keeps the repeater in use, as another
-talkgroup there. A change to a channel's settings keeps it too. From
-there the repeater changes only by the rules below: listening and moves
-with auto roaming on, and searches.
+talkgroup there. A change to a channel's settings keeps it too, and so
+does swapping dual watch's sides (3.11). From there the repeater changes
+only by the rules below: listening and moves with auto roaming on, and
+searches.
 
 ### 3.3 The heard list
 
@@ -349,7 +350,9 @@ repeater, as at the start. A pass starts afresh in the new order.
 
 ### 3.9 What the user sees
 
-- Under the channel name: the repeater in use, or `Searching...`.
+- Under the channel name: the repeater in use, or `Searching...`; with
+  dual watch, whose bottom row shows the other side, on the top line
+  unless the middle row shows it.
 - `Not heard` while the repeater in use is not heard; `No repeater answered`
   when a search found none.
 - Menu > Roaming > Status: the state of the repeater in use, by the same
@@ -383,6 +386,52 @@ a second weak level with its own margin, listening while the repeater in
 use is Strong, a minimum time
 between moves, resuming a search where the last one stopped, and learned
 noise floors.
+
+### 3.11 With dual watch
+
+The one receiver also watches dual watch's other side, in turn. Roaming
+works for one side: the main side's channel when it roams, else the
+other side's when that one roams. It hears, listens and moves only while
+the receiver is on that side, and the receiver goes there before a
+search asked for with the roam key; PTT goes out on the main side, and a
+search for a call only on a roaming main side. Going to the other side
+pauses an open reading, as a check does. Roaming on the other side sets
+only that side's reception, and its wake-ups go out as that side's
+channel transmits, never through the main side's transmission. That
+side is never heard alongside the main one; while its channel is not
+received, roaming waits.
+
+Time away within a battery save cycle with a look at each side (0.6 s)
+is taken as battery save's sleep is: a transmission of the repeater in
+use lasts longer, and is still heard after it. A longer stay there may
+have missed one: that time does not count as silence towards Not heard,
+and silence is judged afresh. This rests on transmissions being longer
+than that time away; not measured yet.
+
+A search pass leaves the side roaming does not work for unheard while
+it lasts: with seven repeaters to check, about 1 s. Under dual watch the
+pass breaks off after every two checks, or after one that heard a
+carrier and listened on for slot timing, for a look at that side; back
+on the repeater in use first, its look there ends at once. The pass goes
+on after the look, or after 0.5 s when something keeps the receiver on
+roaming's side, and roaming moves only once the pass is over. That side
+then goes unheard for about 0.3 s at a time, up to about 0.65 s when a
+check hears a carrier and listens on, and a pass over seven repeaters
+takes about a fifth longer. A beacon
+longer than a pass is still checked while it lasts; a shorter one is
+caught less often. The other repeaters' beacon lengths are not measured.
+
+A reading of the repeater in use keeps the receiver on roaming's side
+for its first 0.72 s, so that it has its bursts. Back on that side, the
+channel is taken for quiet, for a noise reading, only after 100 ms, when
+a carrier on the air has been reported; when a noise reading is due, the
+look lasts that long.
+
+With both sides roaming channels, the main side's roams, and the other
+side listens through its repeater in use and gives roaming nothing.
+Swapping the sides keeps the repeater in use when both are roaming
+channels, the new main side listened through it, and when roaming moves
+with its channel to the other side.
 
 ## 4. Open questions
 

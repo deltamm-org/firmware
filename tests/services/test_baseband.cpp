@@ -533,9 +533,10 @@ TEST_CASE("the chip's reports become DMR events")
     chip.queue(0x30, {0x1B, 0x05}); // voice sync: passed on as an undecoded report
     chip.queue(0x30, {0x77, 0x01, 0x43, 0x01, 0x09, 0x00, 0x00, 0x00, 0x00, 0x09, 0x89, 0x74, 0xCB, 0xB1});
     chip.queue(0x30, {0x77, 0x01, 0x43, 0x11, 0x09, 0x00, 0x00, 0x00, 0x00, 0x09, 0x89, 0x74, 0xCB, 0xB1});
-    chip.queue(0x30, {0x1B, 0x08}); // timing lost, slot 1
-    chip.queue(0x30, {0x1B, 0x11}); // timing lost, slot 2
-    chip.queue(0x20, {0x17, 0x0A}); // all sent
+    chip.queue(0x30, {0x77, 0x01, 0x43, 0x89, 0x01, 0x00}); // idle fill in slot 2
+    chip.queue(0x30, {0x1B, 0x08});                         // timing lost, slot 1
+    chip.queue(0x30, {0x1B, 0x11});                         // timing lost, slot 2
+    chip.queue(0x20, {0x17, 0x0A});                         // all sent
 
     dmm::services::dmr::Event e;
     REQUIRE(baseband.nextEvent(e));
@@ -555,6 +556,7 @@ TEST_CASE("the chip's reports become DMR events")
     CHECK(e.colourCode == 1);
     CHECK_FALSE(e.voice);
     CHECK(e.type == DataType::VoiceLcHeader);
+    CHECK(e.slot == 1);
     REQUIRE(e.length == 9);
     const auto lc = dmm::services::dmr::FullLc::decode(e.payload());
     REQUIRE(lc.has_value());
@@ -564,6 +566,13 @@ TEST_CASE("the chip's reports become DMR events")
     REQUIRE(baseband.nextEvent(e));
     CHECK(e.kind == Kind::Burst);
     CHECK(e.voice);
+    CHECK(e.slot == 1);
+
+    REQUIRE(baseband.nextEvent(e));
+    CHECK(e.kind == Kind::Burst);
+    CHECK_FALSE(e.voice);
+    CHECK(e.type == DataType::Idle);
+    CHECK(e.slot == 2);
 
     REQUIRE(baseband.nextEvent(e));
     CHECK(e.kind == Kind::SyncLost);

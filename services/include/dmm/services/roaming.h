@@ -149,6 +149,19 @@ public:
     /// ends with its span. So a beacon stays one reading, however many
     /// checks come during it.
     void pause();
+    /// The radio did not listen to repeater @p position for @p ms (it
+    /// listened elsewhere): its last-heard time moves on by that much, so
+    /// that time does not count as silence. Never past @p nowMs.
+    void deaf(std::uint8_t position, std::uint32_t ms, std::uint32_t nowMs);
+    /// A noise reading would be taken at @p nowMs.
+    bool noiseDue(std::uint32_t nowMs) const { return m_noiseCount == 0 || nowMs - m_noiseMs >= NoiseEveryMs; }
+    /// A reading is open, began less than @p firstMs before @p nowMs and has
+    /// fewer than ReadingBursts bursts yet: listening elsewhere now would
+    /// leave it short.
+    bool readingStarting(std::uint32_t nowMs, std::uint32_t firstMs) const
+    {
+        return m_pending.position >= 0 && m_pending.bursts < ReadingBursts && nowMs - m_pending.fromMs < firstMs;
+    }
     /// Takes an open reading whose span has passed or whose bursts stopped.
     void flush(std::uint32_t nowMs);
     /// Repeater @p position did not answer a wake-up: until it is heard
@@ -271,15 +284,19 @@ int ownSite(std::span<const RoamingSite> sites, const OwnRepeater &own);
 /// repeater roaming found stays in use, as for another talkgroup there. A
 /// channel whose settings only changed keeps the repeater in use; when it
 /// names another repeater than the channel set before, it was chosen too.
+/// A roaming channel that was dual watch's other side, listening through
+/// the repeater in use, keeps it when it becomes the main side after
+/// another roaming channel.
 class ChannelStart
 {
 public:
     /// A channel naming @p own is set: @p roaming, a roaming channel;
     /// @p chosen, chosen by the user (not only its settings changed).
     /// @p own is at zone position @p ownPosition, and @p current is in use;
-    /// -1 for none. Returns the zone position to use, -1 for the channel's
-    /// own frequencies, which are none of the zone's.
-    int use(const OwnRepeater &own, bool roaming, bool chosen, int ownPosition, int current);
+    /// -1 for none. @p swapped: its dual watch side changed. Returns the zone
+    /// position to use, -1 for the channel's own frequencies, which are none
+    /// of the zone's.
+    int use(const OwnRepeater &own, bool roaming, bool chosen, int ownPosition, int current, bool swapped = false);
 
 private:
     OwnRepeater m_own;

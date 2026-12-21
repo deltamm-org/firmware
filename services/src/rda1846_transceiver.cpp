@@ -128,7 +128,7 @@ bool Rda1846Transceiver::start()
     return true;
 }
 
-const char *Rda1846Transceiver::receive(const FmChannel &channel, int squelchLevel)
+const char *Rda1846Transceiver::receive(const FmChannel &channel, int squelchLevel, bool logged)
 {
     const std::uint32_t hz = channel.receiveHz;
     const auto found = m_trims.receive != nullptr ? m_trims.receive(hz, squelchLevel) : std::nullopt;
@@ -152,7 +152,9 @@ const char *Rda1846Transceiver::receive(const FmChannel &channel, int squelchLev
     m_chip.setSquelch(trims.squelchOpenDbm, trims.squelchOpenDbm - SquelchHysteresisDb);
     const int noiseOpen = squelchOpenNoiseDb(channel.wide, squelchLevel);
     m_chip.setNoiseSquelch(noiseOpen, noiseOpen - SquelchHysteresisDb);
-    logSquelch(trims.squelchOpenDbm, noiseOpen);
+    if (logged) {
+        logSquelch(trims.squelchOpenDbm, noiseOpen);
+    }
     m_chip.setReceiveTone(chipTone(channel.digital ? Tone{} : channel.receiveTone));
     m_chip.setMode(Chip::Mode::Receive);
     m_receiveHz = hz;

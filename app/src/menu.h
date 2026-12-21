@@ -32,6 +32,8 @@ enum class Item : std::uint8_t
     Squelch,
     SquelchMode,
     Power,
+    DualWatch,
+    MainSide,   // A or B: setting it makes the other side the main one
     RoamStatus, // opens the roaming status screen
     Roaming,
     RoamZone,
@@ -155,6 +157,8 @@ struct Settings
     std::uint8_t squelch = 3; // 0 = open, 1..5
     services::SquelchMode squelchMode = services::SquelchMode::Carrier;
     services::PowerLevel power = services::PowerLevel::Low;
+    bool dualWatch = false;
+    bool sideB = false; // side B is the main side
     bool roaming = true;
     std::uint8_t roamZone = services::RoamingSettings::NoZone;
     std::uint8_t backlight = 4; // 1..5

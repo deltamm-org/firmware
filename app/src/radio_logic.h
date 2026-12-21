@@ -193,6 +193,218 @@ inline bool endsTransmission(const Message &message)
             [](const FmStatus &) { return false; },
             [](const RoamStatus &) { return false; },
             [](const BatterySaveStatus &) { return false; },
+            [](const DualWatchStatus &) { return false; },
+        },
+        message);
+}
+
+/// What dual watch hears on the side the receiver is on now.
+struct SideHeard
+{
+    bool digital = false;
+    /// The speaker is open.
+    bool speaker = false;
+    /// A DMR call for this radio goes on.
+    bool call = false;
+    /// A carrier's window runs: one heard anew there, which may be for
+    /// this radio.
+    bool carrierHolds = false;
+    /// DMR slot timing under a carrier, with a call on the channel's slot
+    /// not read yet that can still be read: see callReadable().
+    bool traffic = false;
+    /// The DMR heard is not for this radio: a call for others, now or
+    /// earlier under the same carrier; the repeater's idle fill or a
+    /// call's end on the channel's slot; or another colour code.
+    bool notForUs = false;
+    /// A squelch or tone gate, or a direct burst, counting up to open.
+    bool rising = false;
+    /// Roaming's reading of the repeater in use has just begun: it needs
+    /// the bursts of a while for a level.
+    bool roamReading = false;
+    /// Roaming's noise reading of the channel is due, once a carrier on
+    /// the air would have been reported.
+    bool roamNoise = false;
+    /// The conversation goes on between overs: on DMR the repeater's hang
+    /// time after a call of ours, where only a reply's start tells whom it
+    /// is for; on FM the repeater's tail after an over.
+    bool replyTime = false;
+};
+
+/// What keeps dual watch's receiver on its side now, for the status; nullptr
+/// for nothing, and it may move on.
+inline const char *watchStay(const SideHeard &s)
+{
+    const bool notForUs = s.digital && s.notForUs;
+    if (s.speaker) {
+        return "speaker";
+    }
+    if (s.digital && s.call) {
+        return "call";
+    }
+    if (s.replyTime) {
+        return "reply time";
+    }
+    if (s.carrierHolds && !notForUs) {
+        return "carrier";
+    }
+    if (s.digital && s.traffic && !notForUs) {
+        return "DMR traffic";
+    }
+    if (s.digital && s.roamReading) {
+        return "roaming reading";
+    }
+    if (s.digital && s.roamNoise) {
+        return "roaming noise reading";
+    }
+    if (s.rising) {
+        return "squelch";
+    }
+    return nullptr;
+}
+
+/// Where a received DMR burst belongs. A repeater's output carries both
+/// slots, and the receiver reports the bursts of both, numbered by the
+/// slot timing; until that is verified the numbers may still be the wrong
+/// way round. On a direct channel a burst has no slot of its own.
+enum class BurstSlot : std::uint8_t
+{
+    Channel, // the channel's slot, or a direct channel's
+    Other,   // the repeater's other slot: nothing of the channel's
+    Pending, // known once the slot timing is verified
+};
+
+/// Where a burst numbered @p slot belongs on a channel on @p channelSlot,
+/// through a repeater or not, with its slot timing @p verified or not yet.
+inline BurstSlot burstSlot(bool repeater, bool verified, std::uint8_t slot, std::uint8_t channelSlot)
+{
+    if (!repeater || (slot != 1 && slot != 2)) {
+        return BurstSlot::Channel;
+    }
+    if (!verified) {
+        return BurstSlot::Pending;
+    }
+    return slot == (channelSlot == 2 ? 2 : 1) ? BurstSlot::Channel : BurstSlot::Other;
+}
+
+/// The slot of a burst numbered @p slot before a repeater's slot timing
+/// was verified, by the verified numbering: @p inverted when the numbers
+/// until then were the other way round.
+inline std::uint8_t verifiedSlot(std::uint8_t slot, bool inverted)
+{
+    return inverted && (slot == 1 || slot == 2) ? static_cast<std::uint8_t>(3 - slot) : slot;
+}
+
+/// What link control read while a DMR call is received says of that call.
+enum class CallLink : std::uint8_t
+{
+    Same,    // the call in progress
+    Misread, // the call's caller with a target not for this radio: the call goes on
+    NewCall, // another over: the call in progress ends
+};
+
+/// Link control from @p source to @p destination, @p embedded in voice or
+/// not (a header), for this radio or not (@p forUs), read while the call
+/// from @p callSource to @p callDestination is received. A caller does not
+/// change its target within an over, so link control embedded in its voice
+/// naming another target, not for this radio, is a misread one (seen on
+/// the air, one bit of the target wrong for a superframe or more), and the
+/// call goes on. A header, another caller, or a target for this radio is a
+/// new over.
+inline CallLink callLink(std::uint32_t callSource, std::uint32_t callDestination, std::uint32_t source,
+    std::uint32_t destination, bool embedded, bool forUs)
+{
+    if (source == callSource && destination == callDestination) {
+        return CallLink::Same;
+    }
+    return embedded && source == callSource && !forUs ? CallLink::Misread : CallLink::NewCall;
+}
+
+/// Where the reading of a DMR call not read yet stands on a side.
+struct CallReading
+{
+    bool repeater = false;
+    /// Slot timing seen, verified or not.
+    bool seen = false;
+    /// The slot timing verified.
+    bool verified = false;
+    /// Since the receiver came to the side.
+    std::uint32_t lookMs = 0;
+    /// Since the slot timing was verified, or seen on a direct channel.
+    std::uint32_t timingMs = 0;
+};
+
+/// Whether a call not read yet can still be read: a call joined after its
+/// start is read from the link control embedded in its voice, which takes
+/// up to @p readMs from the slot timing; through a repeater only from its
+/// verified timing, when a burst's slot is known, which takes up to
+/// @p verifyMs from the receiver's coming.
+inline bool callReadable(const CallReading &r, std::uint32_t verifyMs, std::uint32_t readMs)
+{
+    if (r.verified || (r.seen && !r.repeater)) {
+        return r.timingMs < readMs;
+    }
+    return r.seen && r.lookMs < verifyMs;
+}
+
+/// Checks of other repeaters a search makes in a row while dual watch
+/// shares the receiver, before the other watched side gets a look: each
+/// check leaves that side unwatched for a tenth of a second or more.
+constexpr int ChecksBetweenLooks = 2;
+
+/// Whether a search pass breaks off for a look at the other watched side
+/// after a check: @p checks made in a row since the last look, the last of
+/// which @p listenedOn for slot timing after a carrier, which made it long.
+inline bool lookAfterCheck(int checks, bool listenedOn)
+{
+    return listenedOn || checks >= ChecksBetweenLooks;
+}
+
+/// Whether @p message needs the receiver on the main side, where the
+/// channel in use is set up, before it is handled; with dual watch it may
+/// be on the other side. Every message type is listed, as above.
+inline bool needsMainSide(const Message &message)
+{
+    return lib::visit(
+        lib::Overload{
+            // Change the main side's receive set-up, or transmit, which
+            // works through the main side's channel.
+            [](const FmReceive &) { return true; },
+            [](const FmIdle &) { return true; },
+            [](const FmSquelch &) { return true; },
+            [](const FmTone &) { return true; },
+            [](const FmTransmitFrequency &) { return true; },
+            [](const DmrReceive &) { return true; },
+            [](const PttFor &) { return true; },
+            // A search, or a repeater asked for, goes to the side roaming
+            // works for, which may be the other side.
+            [](const RoamNow &) { return false; },
+            [](const RoamUse &) { return false; },
+            // A restart sets up again the side tuned to; statuses only
+            // read, and the chips' own commands, settings for the next
+            // transmission and the rest do not concern the side.
+            [](const FmStatus &) { return false; },
+            [](const RoamStatus &) { return false; },
+            [](const Restart &) { return false; },
+            [](const ChipTone &) { return false; },
+            [](const ChipCommand &) { return false; },
+            [](const VoiceEnhancement &) { return false; },
+            [](const SpeakerVolume &) { return false; },
+            [](const GpsPower &) { return false; },
+            [](const Microphone &) { return false; },
+            [](const FmMicrophoneLevel &) { return false; },
+            [](const FmPower &) { return false; },
+            [](const FmTimeout &) { return false; },
+            [](const FmTransmitAudio &) { return false; },
+            [](const DmrTarget &) { return false; },
+            [](const DmrOwnId &) { return false; },
+            [](const BatterySave &) { return false; },
+            [](const RoamAutomatic &) { return false; },
+            [](const RoamingSetup &) { return false; },
+            [](const RoamForget &) { return false; },
+            [](const Nudge &) { return false; },
+            [](const Info &) { return false; },
+            [](const BatterySaveStatus &) { return false; },
+            [](const DualWatchStatus &) { return false; },
         },
         message);
 }
@@ -265,6 +477,19 @@ public:
     }
     /// Another transmission is heard on the slot: the hang time is over.
     void otherCallHeard() { m_ours = false; }
+    /// The hang time after a call of ours may still run.
+    bool ours() const { return m_ours; }
+    /// The receiver was tuned elsewhere and back: whether the slot is busy
+    /// is not known until reported again. A call of ours that just ended
+    /// stays ours unless the receiver was away long enough to miss another
+    /// station's over (@p awayLong).
+    void retuned(bool awayLong = false)
+    {
+        m_busy = false;
+        if (awayLong) {
+            m_ours = false;
+        }
+    }
     void reset()
     {
         m_busy = false;

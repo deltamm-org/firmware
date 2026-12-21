@@ -15,7 +15,7 @@ namespace {
 using services::Key;
 
 constexpr Row TopRows[] = {Group::Channel, Group::Roaming, Group::Gps, Group::Display, Group::Settings, Group::Tools};
-constexpr Row ChannelRows[] = {Item::Squelch, Item::SquelchMode, Item::Power};
+constexpr Row ChannelRows[] = {Item::Squelch, Item::SquelchMode, Item::Power, Item::DualWatch, Item::MainSide};
 constexpr Row RoamingRows[] = {Item::Roaming, Item::RoamStatus, Item::RoamZone};
 constexpr Row GpsRows[] = {Item::Gps, Item::GpsStatus, Item::GpsSystems};
 constexpr Row SettingsRows[] = {Group::Home, Group::Keys, Group::Battery, Group::Clock};
@@ -36,7 +36,7 @@ constexpr Row ClockRows[] = {Item::TimeZone};
 
 constexpr GroupInfo Groups[] = {
     {"Menu", "", TopRows},
-    {"Channel", "Squelch and power of the channel in use", ChannelRows},
+    {"Channel", "Squelch, power and dual watch", ChannelRows},
     {"Roaming", "Moving between the roaming zone's repeaters", RoamingRows},
     {"GPS", "On or off, the fix and the satellite systems", GpsRows},
     {"Display", "Brightness, light time, help text", DisplayRows},
@@ -53,6 +53,8 @@ constexpr ItemInfo Items[] = {
     {"Squelch", "Open, or 1 to 5: higher needs a stronger signal", Kind::Value},
     {"Squelch type", "Carrier: any signal; CTCSS/DCS: its tone/code", Kind::Value},
     {"Power", "Transmit power of this channel", Kind::Value},
+    {"Dual watch", "Listen to the other side too; PTT stays on main", Kind::Value},
+    {"Main side", "The side PTT and the knob use: A or B", Kind::Value},
     {"Status", "Repeaters heard and their levels; search now", Kind::Screen},
     {"Automatic", "Off: only the Roam key and PTT search", Kind::Value},
     {"Roam zone", "The repeaters to move between", Kind::Value},
@@ -74,7 +76,7 @@ constexpr ItemInfo Items[] = {
     {"Next to power", "Voltage, volume, signal or none", Kind::Value},
     {"Bottom row", "Details, last caller or GPS position", Kind::Value},
     {"Up/Down", "Up and Down: next zone, next channel or off", Kind::Value},
-    {"Log", "The radio's log; hold Exit for the next screen", Kind::Screen},
+    {"Log", "The radio's log; hold Exit to leave it", Kind::Screen},
     {"Key test", "Shows each key pressed; hold Exit for the next", Kind::Screen},
     {"Version", "The firmware's version and time since start", Kind::Info},
 };
@@ -90,6 +92,7 @@ constexpr Fixed OffOn[] = {{0, "Off"}, {1, "On"}};
 constexpr Fixed SquelchModes[] = {{static_cast<std::int32_t>(services::SquelchMode::Carrier), "Carrier"},
     {static_cast<std::int32_t>(services::SquelchMode::Tone), "CTCSS/DCS"}};
 constexpr Fixed Powers[] = {{0, "Low"}, {1, "Mid"}, {2, "High"}, {3, "Turbo"}};
+constexpr Fixed Sides[] = {{0, "A"}, {1, "B"}};
 constexpr Fixed LockCovers[] = {{0, "All"}, {1, "Keys+PTT"}, {2, "Keypad"}, {3, "Side+PTT"}};
 constexpr Fixed AutoLocks[] = {{0, "Off"}, {10, "10 s"}, {30, "30 s"}, {60, "60 s"}};
 constexpr Fixed BatterySaves[] = {{0, "Off"}, {1, "On"}, {2, "Fast wake"}};
@@ -132,7 +135,10 @@ std::span<const Fixed> fixedChoices(Item item)
     case Item::Gps:
     case Item::HomeClock:
     case Item::MenuHelp:
+    case Item::DualWatch:
         return OffOn;
+    case Item::MainSide:
+        return Sides;
     case Item::HomePreset:
         return HomePresets;
     case Item::HomeTop:
@@ -287,6 +293,8 @@ Kept keptIn(Item item)
     case Item::MenuHelp:
         return Kept::Preferences;
     case Item::Squelch:
+    case Item::DualWatch:
+    case Item::MainSide:
     case Item::Roaming:
     case Item::RoamZone:
     case Item::Gps:
@@ -343,6 +351,10 @@ std::int32_t choiceOf(Item item, const Settings &s)
         return static_cast<std::int32_t>(s.squelchMode);
     case Item::Power:
         return static_cast<std::int32_t>(s.power);
+    case Item::DualWatch:
+        return s.dualWatch ? 1 : 0;
+    case Item::MainSide:
+        return s.sideB ? 1 : 0;
     case Item::Roaming:
         return s.roaming ? 1 : 0;
     case Item::RoamZone:
@@ -406,6 +418,12 @@ void setChoice(Item item, std::int32_t value, Settings &s)
         break;
     case Item::Power:
         s.power = static_cast<services::PowerLevel>(byte);
+        break;
+    case Item::DualWatch:
+        s.dualWatch = value != 0;
+        break;
+    case Item::MainSide:
+        s.sideB = value != 0;
         break;
     case Item::Roaming:
         s.roaming = value != 0;
