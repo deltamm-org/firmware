@@ -354,11 +354,9 @@ repeater, as at the start. A pass starts afresh in the new order.
   when a search found none.
 - Menu > Roaming > Status: the state of the repeater in use, by the same
   name as in roaming (Strong, Good, Weak, Not heard), `Weak (SNR)` when
-  its level is good but too close to the noise; `Own repeater`: whether
-  the repeater in use is the channel's own (`In use`, `Not used`), or
-  `None` when the channel's pair and colour code are not in the zone;
-  `Site search` with when the next search starts, `soon` when one waits
-  for the repeater in use to be free, or `now`; none while Strong; then
+  its level is good but too close to the noise; `Site search` with when
+  the next search starts, `soon` when one waits for the repeater in use
+  to be free, or `now`; none while Strong; then
   the repeater in use, `---` while nothing was heard of it yet, and each
   other repeater heard, by its name, with its level while current and its
   age, counted from the reading that last set the level (so not reset by

@@ -202,9 +202,7 @@ settings:
   zone** picks another of the codeplug's roaming zones; the pair in use
   stays in use when the new roaming zone has it. Both are written to the
   codeplug (`docs/settings-storage.md`). **Status** shows the state of
-  the pair in use, whether that is the channel's own (`Own repeater`:
-  `In use`, `Not used`, or `None` when the channel's pair is not in the
-  roaming zone), then each pair heard by its roaming channel's name,
+  the pair in use, then each pair heard by its roaming channel's name,
   with its level and how long ago, a pointer marking the one in use; on
   an FM channel it reads `DMR only`, on a direct channel `Direct`.
 - On an FM or direct channel the key says `Not roaming`.
