@@ -11,6 +11,7 @@
 #include <vector>
 
 using dmm::app::ui::bottomText;
+using dmm::app::ui::StandbyScreen;
 using dmm::app::ui::StandbyState;
 using dmm::services::Channel;
 using dmm::services::ChannelMode;
@@ -90,6 +91,50 @@ std::string bottom(const ChannelSelector &sel, const StandbyState &s)
     return std::string(bottomText(sel, s, 40).view());
 }
 
+// The screen's pixels.
+class PixelDisplay final : public dmm::services::Display
+{
+public:
+    static constexpr int W = 160;
+    static constexpr int H = 128;
+
+    void start() override {}
+    int width() const override { return W; }
+    int height() const override { return H; }
+    void fillRect(int x, int y, int w, int h, dmm::services::Color c) override
+    {
+        for (int j = y; j < y + h; ++j) {
+            for (int i = x; i < x + w; ++i) {
+                paint(i, j, c);
+            }
+        }
+    }
+    void drawBitmap(int x, int y, int w, int h, const std::uint8_t *rows, int stride, dmm::services::Color fg,
+        dmm::services::Color bg) override
+    {
+        for (int j = 0; j < h; ++j) {
+            for (int i = 0; i < w; ++i) {
+                const bool set = (rows[j * stride + i / 8] & (0x80 >> (i % 8))) != 0;
+                paint(x + i, y + j, set ? fg : bg);
+            }
+        }
+    }
+    void setBacklight(int) override {}
+    void setPanelOn(bool) override {}
+
+    dmm::services::Color at(int x, int y) const { return m_pixel[y * W + x]; }
+
+private:
+    void paint(int x, int y, dmm::services::Color c)
+    {
+        if (x >= 0 && x < W && y >= 0 && y < H) {
+            m_pixel[y * W + x] = c;
+        }
+    }
+
+    dmm::services::Color m_pixel[W * H] = {};
+};
+
 } // namespace
 
 TEST_CASE("the bottom row's details: an FM simplex channel shows the zone and its place, as DMR does")
@@ -130,4 +175,38 @@ TEST_CASE("a receive-only channel says so on the bottom row, alone when the row 
     CHECK(bottom(sel, s) == "Local  1/3  RX ONLY");
     s.layout.bottom = HomeLayout::Bottom::None;
     CHECK(bottom(sel, s) == "RX ONLY");
+}
+
+TEST_CASE("a repeater not heard leaves its frequency, slot and colour code on show")
+{
+    FakeCodeplug cp;
+    ChannelSelector sel(cp);
+    REQUIRE(sel.load());
+    REQUIRE(sel.step(1));
+    REQUIRE(sel.step(1));
+    REQUIRE(std::string(sel.current()->name) == "DMR");
+    StandbyState s;
+    s.roaming = true;
+    s.roamHz = 434'600'000;
+    s.roamColourCode = 3;
+    s.roamPosition = 2;
+    StandbyScreen screen;
+    PixelDisplay heard;
+    screen.draw(heard, sel, s);
+    s.roamNotHeard = true;
+    PixelDisplay notHeard;
+    screen.draw(notHeard, sel, s);
+    // Only the bottom row, from 98 on, differs: it says Not heard.
+    CHECK(bottom(sel, s) == "Not heard");
+    int above = 0;
+    int below = 0;
+    for (int y = 0; y < PixelDisplay::H; ++y) {
+        for (int x = 0; x < PixelDisplay::W; ++x) {
+            if (heard.at(x, y) != notHeard.at(x, y)) {
+                ++(y < 98 ? above : below);
+            }
+        }
+    }
+    CHECK(above == 0);
+    CHECK(below > 0);
 }
