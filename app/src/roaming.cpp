@@ -37,8 +37,7 @@ roaming::HeardList heardList;
 // A roaming channel in use, and the repeater in use (-1: none). A roaming
 // channel takes its frequencies and colour code from that repeater, unless
 // the repeater leaves the colour code to the channel; with none in use, the
-// channel's own, which are then none of the zone's repeaters. The channel's
-// own repeater is written under sitesLock, as the UI task reads it.
+// channel's own, which are then none of the zone's repeaters.
 bool roamingChannel = false;
 int site = -1;
 roaming::OwnRepeater ownRepeater{0, 0, 1};
@@ -794,7 +793,6 @@ void roamingView(RoamingView &out)
     out.roaming = roamingChannel;
     out.searching = searching;
     out.site = site;
-    out.own = services::roaming::ownSite(std::span<const services::RoamingSite>(sites, siteCount), ownRepeater);
     out.health = services::roaming::health(heardList, site, os::nowMs());
     out.count = 0;
     auto add = [&](const services::roaming::HeardList::Entry &e) {

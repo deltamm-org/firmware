@@ -267,7 +267,6 @@ struct RoamingView
     bool roaming = false; // a roaming channel is in use
     bool searching = false;
     int site = -1; // the repeater in use, -1 for none
-    int own = -1;  // the channel's own repeater, -1 when it is none of the zone's
     services::roaming::Health health = services::roaming::Health::NotHeard;
     std::uint8_t count = 0;
     // The repeater in use first, also when nothing was heard of it yet
