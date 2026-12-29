@@ -257,8 +257,6 @@ void StandbyScreen::drawMiddle(Display &d, const ChannelSelector &sel, const Sta
         lib::StaticString<16> slotNote;
         if (s.entry.empty() && c && s.roaming && s.roamSearching) {
             freq << "Searching";
-        } else if (s.entry.empty() && c && s.roaming && s.roamNotHeard) {
-            freq << "Not heard";
         } else if (s.entry.empty() && c) {
             freq << mhz(s.roaming && s.roamHz != 0 ? s.roamHz : c->receiveHz).view();
             if (c->digital()) {
