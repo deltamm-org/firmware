@@ -18,7 +18,7 @@ constexpr Row TopRows[] = {Group::Channel, Group::Roaming, Group::Gps, Group::Di
 constexpr Row ChannelRows[] = {Item::Squelch, Item::SquelchMode, Item::Power};
 constexpr Row RoamingRows[] = {Item::Roaming, Item::RoamStatus, Item::RoamZone};
 constexpr Row GpsRows[] = {Item::Gps, Item::GpsStatus, Item::GpsSystems};
-constexpr Row SettingsRows[] = {Group::Home, Group::Keys, Group::Battery, Group::Clock};
+constexpr Row SettingsRows[] = {Group::Audio, Group::Home, Group::Keys, Group::Battery, Group::Clock};
 constexpr Row DisplayRows[] = {Item::Backlight, Item::BacklightTime, Item::MenuHelp};
 // The key test, for bringing up a radio, only in builds that have it.
 #ifdef DMM_KEY_TEST
@@ -33,6 +33,7 @@ constexpr Row HomeRows[] = {Item::HomePreset, Item::HomeTop, Item::HomeClock, It
 constexpr Row KeysRows[] = {Item::KeyLock, Item::AutoLock};
 constexpr Row BatteryRows[] = {Item::BatterySave};
 constexpr Row ClockRows[] = {Item::TimeZone};
+constexpr Row AudioRows[] = {Item::SpeakerAmplifier};
 
 constexpr GroupInfo Groups[] = {
     {"Menu", "", TopRows},
@@ -40,12 +41,13 @@ constexpr GroupInfo Groups[] = {
     {"Roaming", "Moving between the roaming zone's repeaters", RoamingRows},
     {"GPS", "On or off, the fix and the satellite systems", GpsRows},
     {"Display", "Brightness, light time, help text", DisplayRows},
-    {"Settings", "Home screen, keys, battery and clock", SettingsRows},
+    {"Settings", "Audio, home screen, keys, battery and clock", SettingsRows},
     {"Tools", ToolsAbout, ToolsRows},
     {"Home screen", "What each row of the home screen shows", HomeRows},
     {"Keys", "What the key lock covers, and auto lock", KeysRows},
     {"Battery", "Battery save while the radio is quiet", BatteryRows},
     {"Clock", "The time zone", ClockRows},
+    {"Audio", "The speaker amplifier", AudioRows},
 };
 static_assert(std::size(Groups) == static_cast<std::size_t>(Group::Count));
 
@@ -74,6 +76,7 @@ constexpr ItemInfo Items[] = {
     {"Next to power", "Voltage, volume, signal or none", Kind::Value},
     {"Bottom row", "Details, last caller or GPS position", Kind::Value},
     {"Up/Down", "Up and Down: next zone, next channel or off", Kind::Value},
+    {"Speaker amp", "Stay on: no pops in an earpiece, uses more power", Kind::Value},
     {"Log", "The radio's log; hold Exit for the next screen", Kind::Screen},
     {"Key test", "Shows each key pressed; hold Exit for the next", Kind::Screen},
     {"Version", "The firmware's version and time since start", Kind::Info},
@@ -87,6 +90,7 @@ struct Fixed
     std::string_view text;
     std::string_view note = {};
 };
+constexpr Fixed SpeakerAmplifiers[] = {{0, "Auto"}, {1, "Stay on"}};
 constexpr Fixed OffOn[] = {{0, "Off"}, {1, "On"}};
 constexpr Fixed SquelchModes[] = {{static_cast<std::int32_t>(services::SquelchMode::Carrier), "Carrier"},
     {static_cast<std::int32_t>(services::SquelchMode::Tone), "CTCSS/DCS"}};
@@ -134,6 +138,8 @@ std::span<const Fixed> fixedChoices(Item item)
     case Item::HomeClock:
     case Item::MenuHelp:
         return OffOn;
+    case Item::SpeakerAmplifier:
+        return SpeakerAmplifiers;
     case Item::HomePreset:
         return HomePresets;
     case Item::HomeTop:
@@ -296,6 +302,7 @@ Kept keptIn(Item item)
     case Item::HomeBottom:
     case Item::HomeUpDown:
     case Item::MenuHelp:
+    case Item::SpeakerAmplifier:
         return Kept::Preferences;
     case Item::Squelch:
     case Item::Roaming:
@@ -384,6 +391,8 @@ std::int32_t choiceOf(Item item, const Settings &s)
         return s.home.clock ? 1 : 0;
     case Item::MenuHelp:
         return s.menuHelp ? 1 : 0;
+    case Item::SpeakerAmplifier:
+        return s.keepAmplifier ? 1 : 0;
     case Item::HomeBig:
         return static_cast<std::int32_t>(s.home.big);
     case Item::HomeMiddle:
@@ -461,6 +470,9 @@ void setChoice(Item item, std::int32_t value, Settings &s)
         break;
     case Item::MenuHelp:
         s.menuHelp = value != 0;
+        break;
+    case Item::SpeakerAmplifier:
+        s.keepAmplifier = value != 0;
         break;
     case Item::HomeBig:
         s.home.big = static_cast<services::HomeLayout::Big>(byte);

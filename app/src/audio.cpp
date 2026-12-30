@@ -22,9 +22,10 @@ using services::ToneStep;
 services::AudioHardware *hardware = nullptr;
 os::Task<320> audioTask;
 os::Queue<Message, 8> inbox;
-// Read on every pass, so a TransmitChanged lost to a full queue only
-// delays it.
+// Read on every pass, so a StateChanged lost to a full queue only delays
+// them.
 std::atomic<bool> transmitterOn{false};
+std::atomic<bool> keepAmplifier{false};
 
 constexpr ToneStep KeyBeep[] = {{800, 80}};
 constexpr ToneStep RefusedBeep[] = {{400, 150}};
@@ -53,9 +54,11 @@ void audioMain(void *)
     int volume = -1;
     bool receiveWanted = false;
     while (!os::stopRequested()) {
-        // Switched off, receive audio never holds the amplifier on, even
-        // when the speaker-off was lost to a full queue.
-        speaker.setReceiveAudio(receiveWanted && !system::switchedOff());
+        // Switched off, nothing but a beep holds the amplifier on, even when
+        // the speaker-off was lost to a full queue.
+        const bool on = !system::switchedOff();
+        speaker.setKeepAmplifier(on && keepAmplifier.load());
+        speaker.setReceiveAudio(on && receiveWanted);
         const std::uint32_t wait = speaker.update(os::nowMs());
         Message message;
         const bool received = inbox.receive(message, wait == 0 ? IdleWaitMs : wait);
@@ -86,7 +89,7 @@ void audioMain(void *)
                            receiveWanted = r.on;
                            log::info("audio") << "receive audio " << (r.on ? "on" : "off");
                        },
-                       [](const TransmitChanged &) {},
+                       [](const StateChanged &) {},
                    },
             message);
     }
@@ -108,7 +111,13 @@ bool post(const Message &message)
 void setTransmitting(bool on)
 {
     transmitterOn.store(on);
-    post(TransmitChanged{});
+    post(StateChanged{});
+}
+
+void setKeepAmplifier(bool on)
+{
+    keepAmplifier.store(on);
+    post(StateChanged{});
 }
 
 } // namespace dmm::app::audio

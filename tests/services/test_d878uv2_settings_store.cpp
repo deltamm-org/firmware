@@ -828,3 +828,28 @@ TEST_CASE("preferences record: a record without the home screen bytes gives the 
     CHECK(q->home.big == HomeLayout{}.big);
     CHECK(q->home.middle == p.home.middle);
 }
+
+TEST_CASE("preferences record: the speaker amplifier round trip, for sound only by default")
+{
+    RadioPreferences p;
+    CHECK_FALSE(p.keepAmplifier);
+    p.keepAmplifier = true;
+    const auto q = dmm::services::d878uv2::decodePreferences(encoded(p));
+    REQUIRE(q.has_value());
+    CHECK(q->keepAmplifier);
+
+    // A record from before the field (up to Up and Down's use) and a value
+    // out of range leave it off.
+    Record r = encoded(p);
+    r[5] = 8;
+    seal(r);
+    auto old = dmm::services::d878uv2::decodePreferences(r);
+    REQUIRE(old.has_value());
+    CHECK_FALSE(old->keepAmplifier);
+    r = encoded(p);
+    r[14] = 2;
+    seal(r);
+    old = dmm::services::d878uv2::decodePreferences(r);
+    REQUIRE(old.has_value());
+    CHECK_FALSE(old->keepAmplifier);
+}

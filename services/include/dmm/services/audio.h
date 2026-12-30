@@ -45,8 +45,8 @@ protected:
 };
 
 /// Who gets the speaker. A beep plays over receive audio, which goes on
-/// under it; the amplifier is off when nobody needs it. No beep plays while
-/// the radio transmits.
+/// under it; the amplifier is off when nobody needs it, unless it is kept
+/// on. No beep plays while the radio transmits.
 /// Driven by one task: play(), setReceiveAudio() and setTransmitting()
 /// change the wish, update() moves time on.
 class Speaker
@@ -65,6 +65,10 @@ public:
 
     /// The radio transmits (true) or no longer does. A beep playing stops.
     void setTransmitting(bool on);
+
+    /// Keeps the amplifier on between sounds and while the radio transmits
+    /// (true): in an earpiece each switch of it is heard as a pop.
+    void setKeepAmplifier(bool on);
 
     bool beeping() const { return m_beeping; }
     bool transmitting() const { return m_transmitting; }
@@ -87,6 +91,7 @@ private:
     bool m_settling = false;
     bool m_receive = false;
     bool m_transmitting = false;
+    bool m_keepAmplifier = false;
     bool m_amplifier = false;
     bool m_route = false;
     bool m_toneOutput = false;

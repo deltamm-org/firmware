@@ -452,6 +452,7 @@ lib::StaticString<6> localClockText(std::uint32_t utc)
 services::HomeLayout homeLayout;
 // The menu's panel about the chosen row is shown.
 bool menuHelp = true;
+bool keepAmplifier = false;
 // What Up and Down do on the home screen.
 services::HomeUpDown homeUpDown = services::HomeUpDown::Zone;
 // The volume step 0..15, -1 until the knob has been read.
@@ -878,6 +879,8 @@ void uiMain(void *)
             homeLayout = p->home;
             menuHelp = p->menuHelp;
             homeUpDown = p->upDown;
+            keepAmplifier = p->keepAmplifier;
+            audio::setKeepAmplifier(keepAmplifier);
         }
     }
 
@@ -1089,6 +1092,7 @@ void uiMain(void *)
         s.home = homeLayout;
         s.upDown = homeUpDown;
         s.menuHelp = menuHelp;
+        s.keepAmplifier = keepAmplifier;
         return s;
     };
     // A row's value: the setting's, or the state of what the row opens.
@@ -1286,6 +1290,7 @@ void uiMain(void *)
             p.home = homeLayout;
             p.menuHelp = menuHelp;
             p.upDown = homeUpDown;
+            p.keepAmplifier = keepAmplifier;
             settingsStore->keepPreferences(p, os::nowMs());
         }
     };
@@ -1422,6 +1427,11 @@ void uiMain(void *)
         if (s.menuHelp != was.menuHelp) {
             menuHelp = s.menuHelp;
             log::info("ui") << "menu help " << (menuHelp ? "shown" : "hidden");
+        }
+        if (s.keepAmplifier != was.keepAmplifier) {
+            keepAmplifier = s.keepAmplifier;
+            audio::setKeepAmplifier(keepAmplifier);
+            log::info("ui") << "speaker amplifier " << (keepAmplifier ? "stays on" : "on for sound only");
         }
         if (s.home != was.home) {
             homeLayout = s.home;
@@ -1961,7 +1971,8 @@ void uiMain(void *)
                                                    << static_cast<int>(h.middle) << ' ' << static_cast<int>(h.beside) << ' '
                                                    << static_cast<int>(h.bottom) << ", menu help "
                                                    << (p->menuHelp ? "on" : "off") << ", up/down "
-                                                   << static_cast<int>(p->upDown);
+                                                   << static_cast<int>(p->upDown) << ", speaker amplifier "
+                                                   << (p->keepAmplifier ? "stays on" : "auto");
                                } else {
                                    log::info("ui") << "no preferences record";
                                }
