@@ -40,12 +40,13 @@ struct ReceiveAudio
     bool on;
 };
 
-/// Sent by setTransmitting(): the transmit state has changed.
-struct TransmitChanged
+/// Sent by setTransmitting() and setKeepAmplifier(): their state has
+/// changed.
+struct StateChanged
 {
 };
 
-using Message = std::variant<Beep, Tone, VolumeKnob, ReceiveAudio, TransmitChanged>;
+using Message = std::variant<Beep, Tone, VolumeKnob, ReceiveAudio, StateChanged>;
 
 /// Starts the audio task, which owns the speaker through @p hardware.
 void start(services::AudioHardware &hardware);
@@ -58,5 +59,9 @@ bool post(const Message &message);
 /// beep or tone plays in between; one already playing stops. Called with
 /// true just before the transmitter is keyed, with false once it is off.
 void setTransmitting(bool on);
+
+/// Keeps the speaker amplifier on between sounds (true), or switches it on
+/// for sound only.
+void setKeepAmplifier(bool on);
 
 } // namespace dmm::app::audio

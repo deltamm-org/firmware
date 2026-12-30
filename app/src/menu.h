@@ -53,8 +53,9 @@ enum class Item : std::uint8_t
     HomeBeside,
     HomeBottom,
     HomeUpDown, // what Up and Down do on the home screen
-    Log,        // opens the log
-    KeyTest,    // opens the key test
+    SpeakerAmplifier,
+    Log,     // opens the log
+    KeyTest, // opens the key test
     Version,
     Count,
 };
@@ -74,6 +75,7 @@ enum class Group : std::uint8_t
     Keys,
     Battery,
     Clock,
+    Audio,
     Count,
 };
 
@@ -167,6 +169,7 @@ struct Settings
     services::HomeLayout home;
     services::HomeUpDown upDown = services::HomeUpDown::Zone;
     bool menuHelp = true;
+    bool keepAmplifier = false;
 };
 
 /// Where a setting is kept: the general settings, the radio's own

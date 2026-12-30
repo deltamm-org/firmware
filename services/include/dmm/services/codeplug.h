@@ -158,6 +158,8 @@ struct RadioPreferences
     bool menuHelp = true;
     /// What Up and Down do on the home screen.
     HomeUpDown upDown = HomeUpDown::Zone;
+    /// The speaker amplifier stays on between sounds.
+    bool keepAmplifier = false;
 };
 
 /// One repeater of a roaming zone.

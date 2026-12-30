@@ -145,6 +145,8 @@ TEST_CASE("Menu opens a group and Exit goes back one level onto the row that ope
     CHECK(nav.current().group == Group::Settings);
     CHECK(nav.press(Key::Menu) == Step::Opened);
     CHECK(nav.group() == Group::Settings);
+    CHECK(nav.current().group == Group::Audio);
+    CHECK(nav.press(Key::Down) == Step::Moved);
     CHECK(nav.current().group == Group::Home);
     CHECK(nav.press(Key::Down) == Step::Moved);
     CHECK(nav.press(Key::Menu) == Step::Opened);
@@ -535,7 +537,7 @@ TEST_CASE("the home screen group sets a preset or each row, kept with the prefer
     using dmm::services::HomeLayout;
     using dmm::services::HomePreset;
     CHECK(parentOf(Group::Home).group == Group::Settings);
-    CHECK(parentOf(Group::Home).row == 0);
+    CHECK(parentOf(Group::Home).row == 1);
     CHECK(keptIn(Item::HomeBottom) == Kept::Preferences);
 
     Settings s;
@@ -590,6 +592,21 @@ TEST_CASE("the menu's help text can be hidden, kept with the preferences")
     setChoice(Item::MenuHelp, 0, s);
     CHECK(!s.menuHelp);
     CHECK(valueText(Item::MenuHelp, choiceOf(Item::MenuHelp, s)).view() == "Off");
+}
+
+TEST_CASE("the speaker amplifier can stay on, kept with the preferences")
+{
+    const std::span<const Row> audio = info(Group::Audio).rows;
+    REQUIRE(audio.size() == 1);
+    CHECK(audio[0].item == Item::SpeakerAmplifier);
+    CHECK(parentOf(Group::Audio).group == Group::Settings);
+    CHECK(info(Group::Settings).rows[0].group == Group::Audio);
+    CHECK(keptIn(Item::SpeakerAmplifier) == Kept::Preferences);
+    Settings s;
+    CHECK(valueText(Item::SpeakerAmplifier, choiceOf(Item::SpeakerAmplifier, s)).view() == "Auto");
+    setChoice(Item::SpeakerAmplifier, 1, s);
+    CHECK(s.keepAmplifier);
+    CHECK(valueText(Item::SpeakerAmplifier, choiceOf(Item::SpeakerAmplifier, s)).view() == "Stay on");
 }
 
 TEST_CASE("a choice keeps all 16 characters of a name with two-byte letters")

@@ -249,3 +249,35 @@ TEST_CASE("a beep still waiting for the amplifier is dropped when transmitting s
     CHECK(hw.tone == 0);
     CHECK_FALSE(hw.amplifier);
 }
+
+TEST_CASE("kept on, the amplifier does not switch with the sound")
+{
+    FakeAudio hw;
+    Speaker speaker{hw};
+    speaker.setKeepAmplifier(true);
+    CHECK(hw.amplifier);
+    CHECK_FALSE(hw.route);
+    hw.events.clear();
+    speaker.setReceiveAudio(true);
+    speaker.setReceiveAudio(false);
+    CHECK(hw.events == std::vector<std::string>{"route on", "route off"});
+
+    // A beep starts at once and leaves the amplifier on.
+    hw.events.clear();
+    speaker.play(KeyBeep, 5, 1000);
+    CHECK(hw.tone == 800);
+    speaker.update(1080);
+    speaker.update(1100);
+    CHECK_FALSE(speaker.beeping());
+    CHECK(hw.events == std::vector<std::string>{"pin on", "tone 800 L5", "stop", "stop", "pin off"});
+
+    // On while transmitting too, with nothing fed to it.
+    speaker.setTransmitting(true);
+    CHECK(hw.amplifier);
+    CHECK_FALSE(hw.route);
+    speaker.setTransmitting(false);
+    CHECK(hw.amplifier);
+
+    speaker.setKeepAmplifier(false);
+    CHECK_FALSE(hw.amplifier);
+}

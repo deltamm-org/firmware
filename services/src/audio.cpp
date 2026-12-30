@@ -41,7 +41,7 @@ Speaker::Speaker(AudioHardware &hardware)
 
 void Speaker::apply()
 {
-    const bool amplifier = m_beeping || m_receive;
+    const bool amplifier = m_beeping || m_receive || m_keepAmplifier;
     // A beep is mixed in over receive audio, which keeps playing.
     const bool route = m_receive;
     // Off: amplifier first, then the route. On: route first, then amplifier.
@@ -110,6 +110,12 @@ void Speaker::setTransmitting(bool on)
         m_steps.clear();
         finish();
     }
+}
+
+void Speaker::setKeepAmplifier(bool on)
+{
+    m_keepAmplifier = on;
+    apply();
 }
 
 void Speaker::finish()

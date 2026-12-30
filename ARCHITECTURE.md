@@ -184,7 +184,9 @@ the SCT3258 are built when the option is given.
   FM audio path, so audio needs the SCT3258 boot program too.
 - Speaker: an MCU pin switches the amplifier on, a second one connects the
   codec's receive audio to it. Beeps are an MCU PWM tone mixed in before the
-  amplifier, so they need neither the codec nor the baseband.
+  amplifier, so they need neither the codec nor the baseband. In an
+  earpiece each switch of the amplifier is heard as a pop, so a setting
+  keeps it on.
 - Clock: the MCU's real-time clock on a 32.768 kHz crystal, kept running
   from the battery while the radio is off. It counts UTC seconds since
   1970; backup data register 0 holds 0x5050 once it is set up.
