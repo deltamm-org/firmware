@@ -293,9 +293,21 @@ bool Sct3258Baseband::writeTransmit()
 {
     m_transmitLevels = true;
     m_converterSent.reset();
-    if (m_audio.microphoneGain != nullptr &&
-        !write(m_audio.microphoneGain(m_vocoder == Sct3258::VocoderDigital ? m_digitalMicGainDb : m_analogMicGainDb))) {
-        return false;
+    if (m_audio.microphoneGain != nullptr) {
+        const int db = m_vocoder == Sct3258::VocoderDigital ? m_digitalMicGainDb : m_analogMicGainDb;
+        const MicrophoneGainWrites gain = m_audio.microphoneGain(db);
+        const bool taken = write(gain);
+        {
+            auto line = log::debug("baseband");
+            line << "microphone gain +" << db << " dB, codec";
+            for (const CodecWrite &w : gain) {
+                line << ' ' << lib::hex(w.value, 2);
+            }
+            line << (taken ? "" : ": refused");
+        }
+        if (!taken) {
+            return false;
+        }
     }
     return write(m_audio.transmit);
 }
