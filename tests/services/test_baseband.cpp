@@ -527,7 +527,7 @@ TEST_CASE("a rested chip wakes on FM; a rested digital reception is set to recei
 
     // On FM the chip rests too, and wakes on its own order; nothing listens.
     chip.packets.clear();
-    REQUIRE(baseband.rest());
+    REQUIRE(baseband.rest(false));
     REQUIRE(baseband.wake());
     REQUIRE(chip.packets.size() == 2);
     CHECK(chip.packets[0] == std::vector<std::uint8_t>{0x00, 0x15, 0x14});
@@ -542,13 +542,19 @@ TEST_CASE("a rested chip wakes on FM; a rested digital reception is set to recei
     REQUIRE(baseband.setDigital(settings, 433'450'000, 433'450'000, true));
     REQUIRE(baseband.stopListening());
     chip.packets.clear();
-    REQUIRE(baseband.rest());
+    REQUIRE(baseband.rest(false));
     REQUIRE(baseband.listenAgain());
     REQUIRE(chip.packets.size() == 4);
     CHECK(chip.packets[0] == std::vector<std::uint8_t>{0x00, 0x15, 0x14});
     CHECK(chip.packets[1] == std::vector<std::uint8_t>{0x00, 0x15, 0x00});
     CHECK(chip.packets[2] == std::vector<std::uint8_t>{0x00, 0x18, 0x01, 0x00, 0x00});
     CHECK(chip.packets[3] == std::vector<std::uint8_t>{0x00, 0x19, 0x01});
+    // With the audio path kept on, only the chip idles.
+    chip.packets.clear();
+    REQUIRE(baseband.rest(true));
+    REQUIRE(baseband.listenAgain());
+    REQUIRE(chip.packets.size() == 4);
+    CHECK(chip.packets[0] == std::vector<std::uint8_t>{0x00, 0x15, 0x04});
     // Without a rest in between, only the carrier.
     chip.packets.clear();
     REQUIRE(baseband.listenAgain());

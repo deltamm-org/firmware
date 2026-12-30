@@ -64,6 +64,8 @@ void setTransmitting(bool on);
 /// Keeps the speaker amplifier on between sounds (true), or switches it on
 /// for sound only.
 void setKeepAmplifier(bool on);
+/// Whether the amplifier is kept on between sounds.
+bool amplifierKept();
 
 /// What the volume knob's steps span for receive audio.
 void setVolumeRange(services::VolumeRange range);

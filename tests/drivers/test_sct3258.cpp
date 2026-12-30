@@ -372,6 +372,15 @@ TEST_CASE("a resting chip is woken before the next packet")
     REQUIRE(chip.packets.size() == 3);
     CHECK(chip.packets[1] == std::vector<std::uint8_t>{0x00, 0x15, 0x00});
     CHECK(chip.packets[2] == std::vector<std::uint8_t>{0x00, 0x19, 0x01});
+
+    // Rested with the codec on, only the chip idles.
+    chip.packets.clear();
+    REQUIRE(sct.rest(true));
+    CHECK(sct.resting());
+    REQUIRE(sct.wake());
+    REQUIRE(chip.packets.size() == 2);
+    CHECK(chip.packets[0] == std::vector<std::uint8_t>{0x00, 0x15, 0x04});
+    CHECK(chip.packets[1] == std::vector<std::uint8_t>{0x00, 0x15, 0x00});
 }
 
 TEST_CASE("a woken chip's late answer to the wake does not pass for the next packet's")

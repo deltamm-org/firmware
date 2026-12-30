@@ -128,6 +128,11 @@ void setKeepAmplifier(bool on)
     post(StateChanged{});
 }
 
+bool amplifierKept()
+{
+    return keepAmplifier.load();
+}
+
 void setVolumeRange(services::VolumeRange range)
 {
     volumeRange.store(range);

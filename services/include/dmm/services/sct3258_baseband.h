@@ -150,7 +150,7 @@ public:
     /// False unless the digital reception is set up and the chip took it.
     bool listenAgain();
     /// False unless the chip runs.
-    bool rest();
+    bool rest(bool audioOn);
     /// False unless the chip runs and took the wake.
     bool wake();
     bool startDigitalCall(const dmr::ChannelSettings &settings, const dmr::FullLc &lc, std::uint32_t transmitHz, bool timed,

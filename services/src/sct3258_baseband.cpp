@@ -733,12 +733,12 @@ bool Sct3258Baseband::stopListening()
     return m_chip.control(carrier) == 0;
 }
 
-bool Sct3258Baseband::rest()
+bool Sct3258Baseband::rest(bool audioOn)
 {
     if (!m_info.running) {
         return false;
     }
-    m_chip.rest();
+    m_chip.rest(audioOn);
     m_rested = m_digitalSet;
     return true;
 }

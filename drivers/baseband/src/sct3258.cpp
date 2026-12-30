@@ -371,10 +371,11 @@ void Sct3258::trace(const Packet &packet)
     }
 }
 
-bool Sct3258::rest()
+bool Sct3258::rest(bool codecOn)
 {
     // The chip goes idle before it answers; the answer comes once it wakes.
-    const std::uint8_t idle[] = {ChipLowPower, LowPowerIdle | LowPowerCodecOff};
+    const std::uint8_t mode = codecOn ? LowPowerIdle : LowPowerIdle | LowPowerCodecOff;
+    const std::uint8_t idle[] = {ChipLowPower, mode};
     send(TypeControl, idle);
     m_resting = true;
     return true;

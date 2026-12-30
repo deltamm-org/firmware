@@ -1790,9 +1790,10 @@ void saveSleep()
         });
     }
     // The baseband rests with the receiver; the wake or the next command
-    // wakes it.
+    // wakes it. Its audio path stays powered while the speaker amplifier is
+    // kept on, which would play each switch as a pop.
     withBaseband([](auto &b) {
-        if (b.info().running && !b.rest()) {
+        if (b.info().running && !b.rest(audio::amplifierKept())) {
             log::debug("power") << "baseband did not rest";
         }
     });

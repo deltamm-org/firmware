@@ -182,10 +182,11 @@ public:
     /// Sends a control field and checks the chip's answer: the same field
     /// with status 0. Returns the status, or -1 without an answer.
     int control(std::span<const std::uint8_t> fields, unsigned timeoutMs = ReplyMs);
-    /// Puts the chip into its idle with the codec powered down. The next
-    /// packet sent to it wakes it first. The chip answers only once woken,
-    /// so this cannot tell whether it was taken: always true.
-    bool rest();
+    /// Puts the chip into its idle, with the codec powered down unless
+    /// @p codecOn. The next packet sent to it wakes it first. The chip
+    /// answers only once woken, so this cannot tell whether it was taken:
+    /// always true.
+    bool rest(bool codecOn = false);
     /// Wakes a resting chip now, codec included; one awake is left as it
     /// is. False if the chip did not take the wake.
     bool wake();
