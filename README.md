@@ -47,13 +47,17 @@ be tested.
 on the radio. Pick zones from a list, step channels with the knob, or type
 a frequency on the keypad.
 
-**Interface.** A first version of the user interface: a home screen in
-rows that the menu sets (talkgroup or zone, the time, the channel or
-contact large, frequency or a signal meter, power with the voltage or
-volume, and details, the last caller or the GPS position), and a
-short grouped settings menu. Settings changed on the radio are kept in
-the codeplug (`docs/settings-storage.md`). Key lock covers the keypad,
-side keys and knob, with auto lock and forced lock.
+**Interface.** A home screen in rows that the menu sets (talkgroup or
+zone, the time, the channel or contact large, frequency or a signal
+meter, power with the voltage or volume, and details, the last caller or
+the GPS position), and a short grouped settings menu. Settings changed on
+the radio are kept in the codeplug (`docs/settings-storage.md`). Key lock
+covers the keypad, side keys and knob, with auto lock and forced lock.
+
+**Audio.** The volume knob goes from very quiet to loud, the same on FM
+and DMR, or follows the codeplug's maximum volume. Microphone gain in dB
+for FM and for DMR, or the codeplug's levels. The speaker amplifier can
+stay on between sounds, so an earpiece does not pop.
 
 **Battery.** Battery save cycles the receiver while the radio is idle,
 with the codeplug's setting, and the backlight goes off after its light
@@ -73,28 +77,24 @@ GPS fix corrects it. The home screen shows the local time from the
 codeplug's time zone.
 
 **Programming.** Codeplug tools that speak the radio's own programming
-protocol read and write the codeplug over USB. Tested with QDMR.
+protocol read and write the codeplug over USB; updating the contact list
+is not supported yet. Tested with QDMR.
 
-**Platform.** Beeps, volume and backlight. A USB log with a debug
-console, and crash details kept across restarts.
+**Platform.** Beeps and backlight. A USB log with a debug console, and
+crash details kept across restarts.
 
 **Tools.** `dmm-radio` backs up the radio, prepares the update files and
 flashes them.
 
 ## Roadmap
 
-1. Audio level adjustment: volume range and steps, FM and DMR levels in
-   both directions, beeps and tones
-2. Refined user interface: screen layouts, menus, icons and fonts tuned
-   as features are added
-3. Programming over USB, compatible with existing codeplug tools
-4. Scan and dual watch
-5. Clock from GPS time, with the codeplug's time zone
-6. Calibration tool
-7. APRS, Bluetooth, recording, DTMF and selective calling
-8. Complete DMR: talkgroups and contacts picked on the radio, private
+1. Programming over USB: updating the contact list
+2. Dual watch and scan
+3. Calibration tool
+4. APRS, Bluetooth, recording, DTMF and selective calling
+5. Complete DMR: talkgroups and contacts picked on the radio, private
    call set-up and replies, call log, talker alias, radio check and the
-   other DMR functions, roaming, SMS and data
+   other DMR functions, SMS and data
 
 ## Getting started
 
