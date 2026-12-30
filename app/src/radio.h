@@ -10,6 +10,7 @@
 #include "dmm/services/codeplug.h"
 #include "dmm/services/fm_transceiver.h"
 #include "dmm/services/roaming.h"
+#include "dmm/services/volume_range.h"
 
 #include <cstdint>
 #include <span>
@@ -31,10 +32,11 @@ struct ChipTone
     std::uint16_t hz;
     std::uint16_t ms;
 };
-/// Receive-audio level in the codec, 0 (muted)..15.
+/// Receive-audio level in the codec: 0 (muted)..15 within a range.
 struct SpeakerVolume
 {
     std::uint8_t step;
+    services::VolumeRange range = services::VolumeRange::AllRound;
 };
 /// One of a chip's own console commands (console test).
 struct ChipCommand

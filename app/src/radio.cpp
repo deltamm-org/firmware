@@ -65,6 +65,7 @@ bool onAir = false;
 std::atomic<bool> chipsReady{false};
 // The last speaker volume asked for, applied again after every start.
 int speakerVolume = -1;
+services::VolumeRange volumeRange = services::VolumeRange::AllRound;
 
 // Half of full scale: loud enough to hear, short of clipping.
 constexpr int ChipTonePercent = 50;
@@ -1527,7 +1528,7 @@ void bringUp()
         log::info("baseband") << "start took " << (os::nowMs() - started) << " ms";
         report();
         if (speakerVolume >= 0) {
-            b.setSpeakerVolume(speakerVolume);
+            b.setSpeakerVolume(speakerVolume, volumeRange);
         }
         // A restart forgets the analog or digital set-up.
         if (fm->receiving() && system::calibration() != nullptr) {
@@ -1706,8 +1707,9 @@ void handle(Message &message)
                    },
                    [](const SpeakerVolume &v) {
                        speakerVolume = v.step;
+                       volumeRange = v.range;
                        withBaseband([&v](auto &b) {
-                           const bool ok = b.setSpeakerVolume(v.step);
+                           const bool ok = b.setSpeakerVolume(v.step, v.range);
                            log::info("baseband") << "speaker volume " << v.step << ": " << (ok ? "set" : "refused");
                        });
                    },

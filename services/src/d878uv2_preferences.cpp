@@ -37,7 +37,9 @@ constexpr std::size_t MenuHelpAt = FieldsAt + 6;
 constexpr std::size_t HomeUpDownAt = FieldsAt + 7;
 // The speaker amplifier: 0 on for sound only, 1 stays on.
 constexpr std::size_t KeepAmplifierAt = FieldsAt + 8;
-constexpr std::size_t FieldsEnd = FieldsAt + 9;
+// The volume knob's range: 0 the codeplug's maximum volume, 1 full.
+constexpr std::size_t AllRoundVolumeAt = FieldsAt + 9;
+constexpr std::size_t FieldsEnd = FieldsAt + 10;
 static_assert(FieldsEnd <= CrcAt);
 
 // The field bytes a record holds; a field past them reads as its default.
@@ -98,6 +100,7 @@ std::optional<RadioPreferences> decodePreferences(std::span<const std::uint8_t, 
     p.menuHelp = f.flag(MenuHelpAt, d.menuHelp);
     p.upDown = f.choice(HomeUpDownAt, d.upDown);
     p.keepAmplifier = f.flag(KeepAmplifierAt, d.keepAmplifier);
+    p.allRoundVolume = f.flag(AllRoundVolumeAt, d.allRoundVolume);
     return p;
 }
 
@@ -116,6 +119,7 @@ void encodePreferences(const RadioPreferences &p, std::span<std::uint8_t, Prefer
     record[MenuHelpAt] = p.menuHelp ? 1 : 0;
     record[HomeUpDownAt] = static_cast<std::uint8_t>(p.upDown);
     record[KeepAmplifierAt] = p.keepAmplifier ? 1 : 0;
+    record[AllRoundVolumeAt] = p.allRoundVolume ? 1 : 0;
     const std::uint32_t crc = lib::crc32(record.data(), CrcAt);
     for (std::size_t i = 0; i < 4; ++i) {
         record[CrcAt + i] = static_cast<std::uint8_t>(crc >> (8 * i));

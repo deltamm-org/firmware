@@ -5,6 +5,7 @@
 
 #include "dmm/drivers/baseband/sct3258.h"
 #include "dmm/services/baseband.h"
+#include "dmm/services/volume_range.h"
 
 #include <array>
 #include <optional>
@@ -39,20 +40,26 @@ public:
     {
         /// The chip's code for the codec (Sct3258::Codec...).
         std::uint8_t codec;
-        /// Receive levels with the microphone off: at start and after
-        /// transmit.
+        /// Turns the microphone off: at start and after transmit.
         std::span<const CodecWrite> receive;
-        /// Receive levels on digital channels, where the voice comes from
-        /// the chip's vocoder.
-        std::span<const CodecWrite> digitalReceive;
-        /// Connects the microphone for transmit, in order.
+        /// Connects the microphone for transmit, in order. It also sets the
+        /// converter's level to the transmitter, which the speaker volume
+        /// shares in receive.
         std::span<const CodecWrite> transmit;
-        /// The speaker volume register, its muted value and its value for
-        /// each step 1..SpeakerVolumeSteps.
-        std::uint8_t speakerPage;
-        std::uint8_t speakerRegister;
+        /// The speaker volume: the driver gain, with its muted value, and
+        /// the converter's digital level before it.
+        CodecRegister speakerDriver;
         std::uint8_t speakerMuted;
-        std::array<std::uint8_t, SpeakerVolumeSteps> speakerSteps;
+        CodecRegister speakerConverter;
+        /// Their values for one volume step.
+        struct SpeakerLevel
+        {
+            std::uint8_t driver;
+            std::uint8_t converter;
+        };
+        using SpeakerSteps = std::array<SpeakerLevel, SpeakerVolumeSteps>;
+        /// The steps 1..SpeakerVolumeSteps of each VolumeRange.
+        std::array<SpeakerSteps, VolumeRanges> speakerRanges;
         /// The registers the calibrated codec trims go to.
         std::array<CodecRegister, 3> trims;
         /// SQ_LEVEL for the chip's own carrier squelch, on digital and on
@@ -114,7 +121,9 @@ public:
     bool start();
     BasebandInfo info();
     bool running() const { return m_info.running; }
-    bool setSpeakerVolume(int step);
+    /// Takes effect at once; while the microphone is connected, the
+    /// converter's part of it only after that.
+    bool setSpeakerVolume(int step, VolumeRange range);
     bool playTone(std::uint16_t hz, std::uint16_t ms, int percent);
     /// Also writes the codec trims if start() could not.
     bool setAnalog(bool wide);
@@ -146,9 +155,6 @@ public:
     /// @p waitMs (at most four); returns how many.
     int exchange(std::uint8_t type, std::span<const std::uint8_t> fields, unsigned waitMs);
 
-    /// The speaker register value for a volume step.
-    std::uint8_t volumeRegister(int step) const;
-
 private:
     bool fail(const char *problem);
     bool write(std::span<const CodecWrite> writes);
@@ -161,8 +167,14 @@ private:
     /// Tells the chip the carrier is gone, then puts it in transmit mode.
     bool leaveReceive();
     bool enterTransmit();
-    /// The codec's receive levels for the current mode.
-    std::span<const CodecWrite> receiveWrites() const;
+    /// The codec's values for the volume step; the lowest one's when muted.
+    const Audio::SpeakerLevel &speakerLevel() const;
+    /// The codec's receive levels, at start and after transmit.
+    bool writeReceive();
+    /// Connects the microphone and sets the transmit levels.
+    bool writeTransmit();
+    /// The converter's level for the volume, if it changes.
+    bool writeSpeakerConverter();
     void writeTrims(const Trims &trims);
     bool selectVocoder(std::uint8_t vocoder);
     bool toEvent(const drivers::baseband::Packet &report, dmr::Event &event) const;
@@ -177,6 +189,12 @@ private:
     bool m_trimsWritten = false;
     std::uint8_t m_vocoder = 0;
     bool m_voiceEnhancement = false;
+    int m_volumeStep = 0;
+    VolumeRange m_volumeRange = VolumeRange::AllRound;
+    // The codec has the transmit levels.
+    bool m_transmitLevels = false;
+    // The converter's receive level the codec has, if known.
+    std::optional<std::uint8_t> m_converterSent;
     bool m_callOptionsSet = false;
     // The digital receive settings the chip has, so that a retune sends only
     // what changed; m_digitalSet false: send them all.

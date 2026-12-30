@@ -597,8 +597,8 @@ TEST_CASE("the menu's help text can be hidden, kept with the preferences")
 TEST_CASE("the speaker amplifier can stay on, kept with the preferences")
 {
     const std::span<const Row> audio = info(Group::Audio).rows;
-    REQUIRE(audio.size() == 1);
-    CHECK(audio[0].item == Item::SpeakerAmplifier);
+    REQUIRE(audio.size() == 2);
+    CHECK(audio[1].item == Item::SpeakerAmplifier);
     CHECK(parentOf(Group::Audio).group == Group::Settings);
     CHECK(info(Group::Settings).rows[0].group == Group::Audio);
     CHECK(keptIn(Item::SpeakerAmplifier) == Kept::Preferences);
@@ -607,6 +607,20 @@ TEST_CASE("the speaker amplifier can stay on, kept with the preferences")
     setChoice(Item::SpeakerAmplifier, 1, s);
     CHECK(s.keepAmplifier);
     CHECK(valueText(Item::SpeakerAmplifier, choiceOf(Item::SpeakerAmplifier, s)).view() == "Stay on");
+}
+
+TEST_CASE("the volume range is all-round or one of the codeplug's levels")
+{
+    using dmm::services::VolumeRange;
+    CHECK(info(Group::Audio).rows[0].item == Item::VolumeRange);
+    CHECK(keptIn(Item::VolumeRange) == Kept::SettingsAndPreferences);
+    Settings s;
+    CHECK(valueText(Item::VolumeRange, choiceOf(Item::VolumeRange, s)).view() == "All-round");
+    setChoice(Item::VolumeRange, 1, s);
+    CHECK(s.volumeRange == VolumeRange::Indoor);
+    CHECK(valueText(Item::VolumeRange, choiceOf(Item::VolumeRange, s)).view() == "Indoor");
+    setChoice(Item::VolumeRange, static_cast<std::int32_t>(VolumeRange::Level4), s);
+    CHECK(valueText(Item::VolumeRange, choiceOf(Item::VolumeRange, s)).view() == "Level 4");
 }
 
 TEST_CASE("a choice keeps all 16 characters of a name with two-byte letters")

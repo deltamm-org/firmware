@@ -157,6 +157,7 @@ TEST_CASE("settings store: kept settings are written after a quiet time, in thei
     s.gpsSystems = 7;
     s.timeZoneMinutes = 180;
     s.batterySave = 1;
+    s.maxVolume = 0;
     s.keyLock.knob = true;
     s.keyLock.autoLockMs = 30'000;
     s.roaming.zone = 2;
@@ -179,6 +180,7 @@ TEST_CASE("settings store: kept settings are written after a quiet time, in thei
     CHECK(t.gpsSystems == 7);
     CHECK(t.timeZoneMinutes == 180);
     CHECK(t.batterySave == 1);
+    CHECK(t.maxVolume == 0);
     CHECK(t.keyLock.knob);
     CHECK(t.keyLock.autoLockMs == 30'000);
     CHECK(t.roaming.zone == 2);
@@ -476,6 +478,7 @@ std::vector<OutOfRange> outOfRangeCases()
         {"menu exit time", {{Settings + 0x02, 1}, {Settings + 0x37, 15}}, Settings + 0x37,
             [](CodeplugSettings &s) { s.keyLock.autoLockMs = 10'000; }, 1},
         {"battery save", {{Settings + 0x0B, 5}}, Settings + 0x0B, [](CodeplugSettings &s) { s.batterySave = 2; }, 2},
+        {"maximum volume", {{Settings + 0x3B, 12}}, Settings + 0x3B, [](CodeplugSettings &s) { s.maxVolume = 4; }, 4},
         {"brightness", {{Settings + 0x26, 7}}, Settings + 0x26, [](CodeplugSettings &s) { s.backlightLevel = 2; }, 1},
         {"backlight time", {{Settings + 0x27, 20}}, Settings + 0x27, [](CodeplugSettings &s) { s.backlightS = 60; }, 7},
         {"GPS", {{Settings + 0x28, 2}}, Settings + 0x28, [](CodeplugSettings &s) { s.gps = false; }, 0},
@@ -852,4 +855,22 @@ TEST_CASE("preferences record: the speaker amplifier round trip, for sound only 
     old = dmm::services::d878uv2::decodePreferences(r);
     REQUIRE(old.has_value());
     CHECK_FALSE(old->keepAmplifier);
+}
+
+TEST_CASE("preferences record: the all-round volume round trip, on by default")
+{
+    RadioPreferences p;
+    CHECK(p.allRoundVolume);
+    p.allRoundVolume = false;
+    const auto q = dmm::services::d878uv2::decodePreferences(encoded(p));
+    REQUIRE(q.has_value());
+    CHECK_FALSE(q->allRoundVolume);
+
+    // A record from before the field (up to the speaker amplifier) has it on.
+    Record r = encoded(p);
+    r[5] = 9;
+    seal(r);
+    const auto old = dmm::services::d878uv2::decodePreferences(r);
+    REQUIRE(old.has_value());
+    CHECK(old->allRoundVolume);
 }

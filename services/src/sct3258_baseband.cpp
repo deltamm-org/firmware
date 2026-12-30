@@ -8,6 +8,7 @@
 #include "dmm/os/os.h"
 #include "dmm/services/log.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace dmm::services {
@@ -228,7 +229,8 @@ bool Sct3258Baseband::start()
     m_callOptionsSet = false;
     m_info.running = true;
     m_trimsWritten = false;
-    if (!write(m_audio.receive)) {
+    m_converterSent.reset();
+    if (!writeReceive()) {
         warn("codec did not take the audio set-up");
     }
     if (const std::optional<Trims> trims = m_trims != nullptr ? m_trims() : std::nullopt) {
@@ -248,23 +250,50 @@ BasebandInfo Sct3258Baseband::info()
     return i;
 }
 
-std::uint8_t Sct3258Baseband::volumeRegister(int step) const
+const Sct3258Baseband::Audio::SpeakerLevel &Sct3258Baseband::speakerLevel() const
 {
-    if (step <= 0) {
-        return m_audio.speakerMuted;
-    }
-    if (step > SpeakerVolumeSteps) {
-        step = SpeakerVolumeSteps;
-    }
-    return m_audio.speakerSteps[static_cast<std::size_t>(step - 1)];
+    const int step = std::clamp(m_volumeStep, 1, SpeakerVolumeSteps);
+    return m_audio.speakerRanges[static_cast<std::size_t>(m_volumeRange)][static_cast<std::size_t>(step - 1)];
 }
 
-bool Sct3258Baseband::setSpeakerVolume(int step)
+bool Sct3258Baseband::setSpeakerVolume(int step, VolumeRange range)
 {
+    m_volumeStep = step;
+    m_volumeRange = range < VolumeRange::Count ? range : VolumeRange::AllRound;
     if (!m_info.running) {
         return false;
     }
-    return m_chip.codecWrite(m_audio.speakerPage, m_audio.speakerRegister, volumeRegister(step));
+    // The transmitted voice passes the converter too: its level stays.
+    const bool converter = m_transmitLevels || writeSpeakerConverter();
+    const std::uint8_t driver = step <= 0 ? m_audio.speakerMuted : speakerLevel().driver;
+    return m_chip.codecWrite(m_audio.speakerDriver.page, m_audio.speakerDriver.reg, driver) && converter;
+}
+
+bool Sct3258Baseband::writeSpeakerConverter()
+{
+    const std::uint8_t value = speakerLevel().converter;
+    if (m_converterSent == value) {
+        return true;
+    }
+    m_converterSent.reset();
+    if (!m_chip.codecWrite(m_audio.speakerConverter.page, m_audio.speakerConverter.reg, value)) {
+        return false;
+    }
+    m_converterSent = value;
+    return true;
+}
+
+bool Sct3258Baseband::writeReceive()
+{
+    m_transmitLevels = false;
+    return write(m_audio.receive) && writeSpeakerConverter();
+}
+
+bool Sct3258Baseband::writeTransmit()
+{
+    m_transmitLevels = true;
+    m_converterSent.reset();
+    return write(m_audio.transmit);
 }
 
 bool Sct3258Baseband::playTone(std::uint16_t hz, std::uint16_t ms, int percent)
@@ -295,12 +324,8 @@ bool Sct3258Baseband::setAnalog(bool wide)
     if (!m_trimsWritten) {
         writeTrims(*trims);
     }
-    const bool fromDigital = m_vocoder == Sct3258::VocoderDigital;
     if (!selectVocoder(VocoderAnalog)) {
         return false;
-    }
-    if (fromDigital && !write(m_audio.receive)) {
-        warn("codec did not take the receive levels");
     }
     if (!sendSquelch(m_chip, m_audio.analogSquelch)) {
         warn("analog squelch levels not taken");
@@ -344,9 +369,6 @@ bool Sct3258Baseband::setDigital(
     // the chip takes a burst of set-ups badly.
     const bool full = fromAnalog || !m_digitalSet;
     m_digitalSet = false;
-    if (fromAnalog && !write(m_audio.digitalReceive)) {
-        warn("codec did not take the digital receive levels");
-    }
     // The calibrated values are taken at the transmit frequency, where the
     // radio's calibration points lie.
     (void)receiveHz;
@@ -547,7 +569,7 @@ bool Sct3258Baseband::startDigitalCall(const dmr::ChannelSettings &settings, con
     const std::uint8_t slot[] = {Sct3258::DmrCallSlot,
         static_cast<std::uint8_t>(
             Sct3258::SlotTransmit | (timed ? Sct3258::SlotFollowReceive | settings.slot : Sct3258::SlotAny))};
-    if (!leaveReceive() || m_chip.control(Sct3258::TypeDmr, slot, SwitchMs) != 0 || !write(m_audio.transmit) ||
+    if (!leaveReceive() || m_chip.control(Sct3258::TypeDmr, slot, SwitchMs) != 0 || !writeTransmit() ||
         !enterTransmit()) {
         warn("digital transmit set-up not taken");
         return false;
@@ -569,7 +591,7 @@ bool Sct3258Baseband::endDigitalCall(const dmr::ChannelSettings &settings, const
         return false;
     }
     const bool sent = m_chip.sendFrame(settings.colourCode, static_cast<std::uint8_t>(dmr::DataType::TerminatorWithLc), b);
-    write(receiveWrites());
+    writeReceive();
     return sent;
 }
 
@@ -775,12 +797,7 @@ bool Sct3258Baseband::setMicrophone(bool on)
     if (!m_info.running) {
         return false;
     }
-    return write(on ? m_audio.transmit : receiveWrites());
-}
-
-std::span<const Sct3258Baseband::CodecWrite> Sct3258Baseband::receiveWrites() const
-{
-    return m_vocoder == Sct3258::VocoderDigital ? m_audio.digitalReceive : m_audio.receive;
+    return on ? writeTransmit() : writeReceive();
 }
 
 bool Sct3258Baseband::write(std::span<const CodecWrite> writes)

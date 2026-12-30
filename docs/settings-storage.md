@@ -27,6 +27,8 @@ The code: `services/settings_store.h` (the interface the app uses),
 | Home screen layout (Menu > Settings > Home screen) | Preferences record | `Preferences` |
 | Menu help text shown or hidden (Menu > Display > Help text) | Preferences record | `Preferences` |
 | What Up and Down do on the home screen (Menu > Settings > Home screen > Up/Down) | Preferences record | `Preferences` |
+| Volume range All-round (Menu > Settings > Audio > Volume range) | Preferences record | `Preferences` |
+| Volume range Indoor, Level 1 to 8 (the same row) | General settings | `Settings` |
 | Speaker amplifier on for sound only or staying on (Menu > Settings > Audio > Speaker amp) | Preferences record | `Preferences` |
 
 The auto lock time shares its field with the menu exit time, in 5 s

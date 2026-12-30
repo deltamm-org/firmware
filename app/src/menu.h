@@ -10,6 +10,7 @@
 #include "dmm/services/key_lock.h"
 #include "dmm/services/power_level.h"
 #include "dmm/services/settings_store.h"
+#include "dmm/services/volume_range.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -54,6 +55,7 @@ enum class Item : std::uint8_t
     HomeBottom,
     HomeUpDown, // what Up and Down do on the home screen
     SpeakerAmplifier,
+    VolumeRange,
     Log,     // opens the log
     KeyTest, // opens the key test
     Version,
@@ -170,14 +172,16 @@ struct Settings
     services::HomeUpDown upDown = services::HomeUpDown::Zone;
     bool menuHelp = true;
     bool keepAmplifier = false;
+    services::VolumeRange volumeRange = services::VolumeRange::AllRound;
 };
 
 /// Where a setting is kept: the general settings, the radio's own
-/// preferences, the channel in use, or nowhere.
+/// preferences, both, the channel in use, or nowhere.
 enum class Kept : std::uint8_t
 {
     Settings,
     Preferences,
+    SettingsAndPreferences,
     Channel,
     No,
 };
