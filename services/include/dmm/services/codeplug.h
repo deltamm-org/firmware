@@ -129,6 +129,7 @@ struct CodeplugSettings
     std::uint8_t zoneB = 0;
     bool sideBMain = false; // side B is the main one
     KeyLockSettings keyLock;
+    std::uint8_t maxVolume = 8;         // 0 = indoor, 1..8 = quietest to loudest
     std::uint8_t batterySave = 0;       // 0 = off; 1 or 2 = the receiver sleeps 150 or 70 ms per cycle
     std::uint16_t backlightS = 0;       // backlight time after the last key; 0 = always on
     std::uint8_t backlightLevel = 4;    // display brightness, 1..5
@@ -160,6 +161,9 @@ struct RadioPreferences
     HomeUpDown upDown = HomeUpDown::Zone;
     /// The speaker amplifier stays on between sounds.
     bool keepAmplifier = false;
+    /// The volume knob spans the all-round range; else the codeplug's maximum
+    /// volume limits it.
+    bool allRoundVolume = true;
 };
 
 /// One repeater of a roaming zone.

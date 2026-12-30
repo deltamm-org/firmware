@@ -67,6 +67,7 @@ void encodeSettings(const CodeplugSettings &s, std::span<std::uint8_t, SettingsB
         b[0x37] = clampTo(static_cast<int>((s.keyLock.autoLockMs + 2500) / 5000) - 1, 0, 11);
     }
     b[0x0B] = clampTo(s.batterySave, 0, 2);
+    b[0x3B] = clampTo(s.maxVolume, 0, 8);
     const auto light = std::find(std::begin(BacklightTimes), std::end(BacklightTimes), s.backlightS);
     if (light != std::end(BacklightTimes)) {
         b[0x27] = static_cast<std::uint8_t>(light - std::begin(BacklightTimes));

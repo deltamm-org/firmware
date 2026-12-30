@@ -5,6 +5,7 @@
 
 #include "dmm/services/dmr.h"
 #include "dmm/services/power_level.h"
+#include "dmm/services/volume_range.h"
 
 #include <concepts>
 #include <cstdint>
@@ -45,7 +46,7 @@ enum class BasebandWorkMode : std::uint8_t
 ///   path. Takes a few seconds. info(): how it went.
 /// - running(): true from a start() that succeeded until the next start()
 ///   or switchOff(); reads no hardware.
-/// - setSpeakerVolume(step): 0..SpeakerVolumeSteps.
+/// - setSpeakerVolume(step, range): 0..SpeakerVolumeSteps, within range.
 /// - playTone(hz, ms, percent): a tone on the speaker path at @p percent
 ///   of full scale.
 /// - setAnalog(wide): analog FM; the chip filters and levels the audio in
@@ -99,7 +100,7 @@ concept Baseband = requires(T &bb, const T &state, int step, std::uint16_t hz, s
     { bb.start() } -> std::same_as<bool>;
     { bb.info() } -> std::same_as<BasebandInfo>;
     { state.running() } -> std::same_as<bool>;
-    { bb.setSpeakerVolume(step) } -> std::same_as<bool>;
+    { bb.setSpeakerVolume(step, VolumeRange::AllRound) } -> std::same_as<bool>;
     { bb.playTone(hz, ms, percent) } -> std::same_as<bool>;
     { bb.setAnalog(on) } -> std::same_as<bool>;
     { bb.setWorkMode(mode) } -> std::same_as<bool>;

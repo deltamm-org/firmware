@@ -35,24 +35,9 @@ constexpr std::uint8_t LeftAgcMaxGain = 88;    // page 0
 constexpr std::uint8_t MicIn1Left20k = 0x80;
 constexpr std::uint8_t MicGain16Db = 32;
 constexpr std::uint8_t AgcOn = 0x80;
-constexpr std::uint8_t DacMinus22Db = static_cast<std::uint8_t>(-44);
 
-constexpr std::uint8_t hplDb(int db)
-{
-    return static_cast<std::uint8_t>(db & 0x3F);
-}
-
-// The speaker is loud: the DAC is turned down by 22 dB for receive.
 constexpr CodecWrite Receive[] = {
     {Page1, LeftMicPositive, 0x00},
-    {Page0, LeftDacVolume, DacMinus22Db},
-};
-
-// Digital receive: the voice comes from the vocoder at its calibrated
-// level, so the DAC stays at 0 dB.
-constexpr CodecWrite DigitalReceive[] = {
-    {Page1, LeftMicPositive, 0x00},
-    {Page0, LeftDacVolume, 0},
 };
 
 // Transmit: DAC back to 0 dB, the microphone on the left input through
@@ -75,18 +60,48 @@ constexpr CodecWrite Transmit[] = {
 constexpr std::uint8_t DigitalSquelch[] = {0x00, 0x00, 0x00, 0x3C, 0x0F, 0x3C, 0x0A, 0x8C, 0x0F, 0x3C, 0x0A, 0x8C};
 constexpr std::uint8_t AnalogSquelch[] = {0x00, 0x00, 0x00, 0x3C, 0x0F, 0x3C, 0x0A, 0x8C, 0xFF, 0xFF, 0xFF, 0xFF};
 
-// The driver gain spans -6 to +23 dB over the volume steps, more finely at
-// the bottom.
+using dmm::services::SpeakerVolumeSteps;
+using dmm::services::VolumeRanges;
+using SpeakerSteps = dmm::services::Sct3258Baseband::Audio::SpeakerSteps;
+
+// A volume range from its steps in dB. The driver gain goes no lower than
+// -6 dB; the DAC takes the rest.
+constexpr SpeakerSteps speakerSteps(const std::array<int, SpeakerVolumeSteps> &db)
+{
+    constexpr int LowestDriverDb = -6;
+    constexpr int DacStepsPerDb = 2;
+    SpeakerSteps steps{};
+    for (std::size_t i = 0; i < steps.size(); ++i) {
+        const int driver = db[i] < LowestDriverDb ? LowestDriverDb : db[i];
+        const int dac = db[i] - driver;
+        steps[i] = {static_cast<std::uint8_t>(driver & 0x3F), static_cast<std::uint8_t>(dac * DacStepsPerDb)};
+    }
+    return steps;
+}
+
+// Indoor is level 1 made 12 dB quieter. The all-round range has its shape,
+// stretched to end at the loudest step of level 5.
+constexpr std::array<SpeakerSteps, VolumeRanges> SpeakerRanges{
+    speakerSteps({-18, -14, -10, -6, 0, 5, 7, 9, 11, 13, 15, 17, 19, 21, 23}),   // all-round
+    speakerSteps({-18, -16, -14, -12, -9, -7, -6, -5, -4, -3, -2, -1, 0, 1, 2}), // indoor
+    speakerSteps({-6, -4, -2, 0, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14}),         // level 1
+    speakerSteps({-6, -4, -2, 0, 3, 6, 8, 10, 11, 12, 13, 14, 15, 16, 17}),
+    speakerSteps({-6, -2, 0, 3, 6, 8, 10, 12, 13, 14, 15, 16, 17, 18, 19}),
+    speakerSteps({-6, 3, 6, 8, 10, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21}),
+    speakerSteps({-6, 3, 6, 8, 10, 12, 14, 16, 17, 18, 19, 20, 21, 22, 23}),
+    speakerSteps({-6, 3, 8, 12, 14, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25}),
+    speakerSteps({-6, 3, 8, 12, 16, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27}),
+    speakerSteps({-6, 3, 8, 12, 16, 18, 20, 22, 23, 24, 25, 26, 27, 28, 29}), // level 8
+};
+
 constexpr dmm::services::Sct3258Baseband::Audio Audio{
     .codec = dmm::drivers::baseband::Sct3258::CodecTlv320aic3204,
     .receive = Receive,
-    .digitalReceive = DigitalReceive,
     .transmit = Transmit,
-    .speakerPage = Page1,
-    .speakerRegister = HplGain,
+    .speakerDriver = {Page1, HplGain},
     .speakerMuted = HplMuted,
-    .speakerSteps = {hplDb(-6), hplDb(-4), hplDb(-1), hplDb(2), hplDb(6), hplDb(8), hplDb(10), hplDb(12), hplDb(13),
-        hplDb(15), hplDb(16), hplDb(18), hplDb(20), hplDb(22), hplDb(23)},
+    .speakerConverter = {Page0, LeftDacVolume},
+    .speakerRanges = SpeakerRanges,
     .trims = {{{Page1, LeftOutGain}, {Page1, RightOutGain}, {Page1, RightMicPgaVolume}}},
     .digitalSquelch = DigitalSquelch,
     .analogSquelch = AnalogSquelch,

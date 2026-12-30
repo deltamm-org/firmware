@@ -453,6 +453,15 @@ services::HomeLayout homeLayout;
 // The menu's panel about the chosen row is shown.
 bool menuHelp = true;
 bool keepAmplifier = false;
+// The volume knob's range: all-round, or by the codeplug's maximum volume.
+bool allRoundVolume = true;
+std::uint8_t maxVolume = 8;
+
+services::VolumeRange volumeRange()
+{
+    return allRoundVolume ? services::VolumeRange::AllRound
+                          : static_cast<services::VolumeRange>(static_cast<std::uint8_t>(services::VolumeRange::Indoor) + maxVolume);
+}
 // What Up and Down do on the home screen.
 services::HomeUpDown homeUpDown = services::HomeUpDown::Zone;
 // The volume step 0..15, -1 until the knob has been read.
@@ -854,6 +863,7 @@ void uiMain(void *)
             d.setBacklight(backlightLevel);
             backlightS = selector.settings().backlightS;
             batterySave = selector.settings().batterySave;
+            maxVolume = selector.settings().maxVolume;
             if (selector.settings().voiceEnhancement) {
                 radio::post(radio::VoiceEnhancement{true});
             }
@@ -881,7 +891,9 @@ void uiMain(void *)
             homeUpDown = p->upDown;
             keepAmplifier = p->keepAmplifier;
             audio::setKeepAmplifier(keepAmplifier);
+            allRoundVolume = p->allRoundVolume;
         }
+        audio::setVolumeRange(volumeRange());
     }
 
     View view = View::Start;
@@ -1093,6 +1105,7 @@ void uiMain(void *)
         s.upDown = homeUpDown;
         s.menuHelp = menuHelp;
         s.keepAmplifier = keepAmplifier;
+        s.volumeRange = volumeRange();
         return s;
     };
     // A row's value: the setting's, or the state of what the row opens.
@@ -1272,6 +1285,7 @@ void uiMain(void *)
         CodeplugSettings s = channels->settings();
         s.keyLock = keyLock.settings();
         s.batterySave = batterySave;
+        s.maxVolume = maxVolume;
         s.backlightS = backlightS;
         if (backlightLevel >= 1) {
             s.backlightLevel = static_cast<std::uint8_t>(backlightLevel);
@@ -1291,6 +1305,7 @@ void uiMain(void *)
             p.menuHelp = menuHelp;
             p.upDown = homeUpDown;
             p.keepAmplifier = keepAmplifier;
+            p.allRoundVolume = allRoundVolume;
             settingsStore->keepPreferences(p, os::nowMs());
         }
     };
@@ -1433,6 +1448,15 @@ void uiMain(void *)
             audio::setKeepAmplifier(keepAmplifier);
             log::info("ui") << "speaker amplifier " << (keepAmplifier ? "stays on" : "on for sound only");
         }
+        if (s.volumeRange != was.volumeRange) {
+            allRoundVolume = s.volumeRange == services::VolumeRange::AllRound;
+            if (!allRoundVolume) {
+                maxVolume = static_cast<std::uint8_t>(s.volumeRange) - static_cast<std::uint8_t>(services::VolumeRange::Indoor);
+            }
+            audio::setVolumeRange(s.volumeRange);
+            log::info("ui") << "volume range "
+                            << menu::valueText(menu::Item::VolumeRange, menu::choiceOf(menu::Item::VolumeRange, s)).view();
+        }
         if (s.home != was.home) {
             homeLayout = s.home;
             log::info("ui") << "home screen "
@@ -1465,6 +1489,10 @@ void uiMain(void *)
             keepSettings();
             break;
         case menu::Kept::Preferences:
+            keepPreferences();
+            break;
+        case menu::Kept::SettingsAndPreferences:
+            keepSettings();
             keepPreferences();
             break;
         case menu::Kept::Channel:

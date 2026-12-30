@@ -26,6 +26,7 @@ os::Queue<Message, 8> inbox;
 // them.
 std::atomic<bool> transmitterOn{false};
 std::atomic<bool> keepAmplifier{false};
+std::atomic<services::VolumeRange> volumeRange{services::VolumeRange::AllRound};
 
 constexpr ToneStep KeyBeep[] = {{800, 80}};
 constexpr ToneStep RefusedBeep[] = {{400, 150}};
@@ -52,6 +53,7 @@ void audioMain(void *)
 {
     static services::Speaker speaker{*hardware};
     int volume = -1;
+    services::VolumeRange range = volumeRange.load();
     bool receiveWanted = false;
     while (!os::stopRequested()) {
         // Switched off, nothing but a beep holds the amplifier on, even when
@@ -59,6 +61,12 @@ void audioMain(void *)
         const bool on = !system::switchedOff();
         speaker.setKeepAmplifier(on && keepAmplifier.load());
         speaker.setReceiveAudio(on && receiveWanted);
+        if (range != volumeRange.load()) {
+            range = volumeRange.load();
+            if (volume >= 0) {
+                radio::post(radio::SpeakerVolume{static_cast<std::uint8_t>(volume), range});
+            }
+        }
         const std::uint32_t wait = speaker.update(os::nowMs());
         Message message;
         const bool received = inbox.receive(message, wait == 0 ? IdleWaitMs : wait);
@@ -82,7 +90,7 @@ void audioMain(void *)
                            if (step != volume) {
                                volume = step;
                                log::info("audio") << "volume " << step;
-                               radio::post(radio::SpeakerVolume{static_cast<std::uint8_t>(step)});
+                               radio::post(radio::SpeakerVolume{static_cast<std::uint8_t>(step), range});
                            }
                        },
                        [&](const ReceiveAudio &r) {
@@ -117,6 +125,12 @@ void setTransmitting(bool on)
 void setKeepAmplifier(bool on)
 {
     keepAmplifier.store(on);
+    post(StateChanged{});
+}
+
+void setVolumeRange(services::VolumeRange range)
+{
+    volumeRange.store(range);
     post(StateChanged{});
 }
 

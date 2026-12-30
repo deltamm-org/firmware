@@ -4,6 +4,7 @@
 #pragma once
 
 #include "dmm/services/audio.h"
+#include "dmm/services/volume_range.h"
 
 #include <cstdint>
 #include <variant>
@@ -40,8 +41,8 @@ struct ReceiveAudio
     bool on;
 };
 
-/// Sent by setTransmitting() and setKeepAmplifier(): their state has
-/// changed.
+/// Sent by setTransmitting(), setKeepAmplifier() and setVolumeRange():
+/// their state has changed.
 struct StateChanged
 {
 };
@@ -63,5 +64,8 @@ void setTransmitting(bool on);
 /// Keeps the speaker amplifier on between sounds (true), or switches it on
 /// for sound only.
 void setKeepAmplifier(bool on);
+
+/// What the volume knob's steps span for receive audio.
+void setVolumeRange(services::VolumeRange range);
 
 } // namespace dmm::app::audio

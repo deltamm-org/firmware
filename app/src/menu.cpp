@@ -33,7 +33,7 @@ constexpr Row HomeRows[] = {Item::HomePreset, Item::HomeTop, Item::HomeClock, It
 constexpr Row KeysRows[] = {Item::KeyLock, Item::AutoLock};
 constexpr Row BatteryRows[] = {Item::BatterySave};
 constexpr Row ClockRows[] = {Item::TimeZone};
-constexpr Row AudioRows[] = {Item::SpeakerAmplifier};
+constexpr Row AudioRows[] = {Item::VolumeRange, Item::SpeakerAmplifier};
 
 constexpr GroupInfo Groups[] = {
     {"Menu", "", TopRows},
@@ -47,7 +47,7 @@ constexpr GroupInfo Groups[] = {
     {"Keys", "What the key lock covers, and auto lock", KeysRows},
     {"Battery", "Battery save while the radio is quiet", BatteryRows},
     {"Clock", "The time zone", ClockRows},
-    {"Audio", "The speaker amplifier", AudioRows},
+    {"Audio", "Volume range and the speaker amplifier", AudioRows},
 };
 static_assert(std::size(Groups) == static_cast<std::size_t>(Group::Count));
 
@@ -77,6 +77,7 @@ constexpr ItemInfo Items[] = {
     {"Bottom row", "Details, last caller or GPS position", Kind::Value},
     {"Up/Down", "Up and Down: next zone, next channel or off", Kind::Value},
     {"Speaker amp", "Stay on: no pops in an earpiece, uses more power", Kind::Value},
+    {"Volume range", "All-round: quiet to loud; others set how loud", Kind::Value},
     {"Log", "The radio's log; hold Exit for the next screen", Kind::Screen},
     {"Key test", "Shows each key pressed; hold Exit for the next", Kind::Screen},
     {"Version", "The firmware's version and time since start", Kind::Info},
@@ -91,6 +92,9 @@ struct Fixed
     std::string_view note = {};
 };
 constexpr Fixed SpeakerAmplifiers[] = {{0, "Auto"}, {1, "Stay on"}};
+constexpr Fixed VolumeRanges[] = {{0, "All-round"}, {1, "Indoor"}, {2, "Level 1"}, {3, "Level 2"}, {4, "Level 3"},
+    {5, "Level 4"}, {6, "Level 5"}, {7, "Level 6"}, {8, "Level 7"}, {9, "Level 8"}};
+static_assert(std::size(VolumeRanges) == services::VolumeRanges);
 constexpr Fixed OffOn[] = {{0, "Off"}, {1, "On"}};
 constexpr Fixed SquelchModes[] = {{static_cast<std::int32_t>(services::SquelchMode::Carrier), "Carrier"},
     {static_cast<std::int32_t>(services::SquelchMode::Tone), "CTCSS/DCS"}};
@@ -140,6 +144,8 @@ std::span<const Fixed> fixedChoices(Item item)
         return OffOn;
     case Item::SpeakerAmplifier:
         return SpeakerAmplifiers;
+    case Item::VolumeRange:
+        return VolumeRanges;
     case Item::HomePreset:
         return HomePresets;
     case Item::HomeTop:
@@ -304,6 +310,8 @@ Kept keptIn(Item item)
     case Item::MenuHelp:
     case Item::SpeakerAmplifier:
         return Kept::Preferences;
+    case Item::VolumeRange:
+        return Kept::SettingsAndPreferences;
     case Item::Squelch:
     case Item::Roaming:
     case Item::RoamZone:
@@ -393,6 +401,8 @@ std::int32_t choiceOf(Item item, const Settings &s)
         return s.menuHelp ? 1 : 0;
     case Item::SpeakerAmplifier:
         return s.keepAmplifier ? 1 : 0;
+    case Item::VolumeRange:
+        return static_cast<std::int32_t>(s.volumeRange);
     case Item::HomeBig:
         return static_cast<std::int32_t>(s.home.big);
     case Item::HomeMiddle:
@@ -473,6 +483,9 @@ void setChoice(Item item, std::int32_t value, Settings &s)
         break;
     case Item::SpeakerAmplifier:
         s.keepAmplifier = value != 0;
+        break;
+    case Item::VolumeRange:
+        s.volumeRange = static_cast<services::VolumeRange>(byte);
         break;
     case Item::HomeBig:
         s.home.big = static_cast<services::HomeLayout::Big>(byte);

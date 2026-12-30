@@ -16,6 +16,8 @@
 
 using dmm::drivers::baseband::Sct3258;
 using dmm::services::Sct3258Baseband;
+using dmm::services::VolumeRange;
+using dmm::services::VolumeRanges;
 
 namespace {
 
@@ -32,18 +34,32 @@ public:
 const std::vector<std::uint8_t> Blob(2048, 0x22);
 
 using CodecWrite = Sct3258Baseband::CodecWrite;
-constexpr CodecWrite Receive[] = {{1, 52, 0x00}, {0, 65, 0xD4}};
-constexpr CodecWrite DigitalReceive[] = {{0, 65, 0x00}};
+constexpr CodecWrite Receive[] = {{1, 52, 0x00}};
 constexpr CodecWrite Transmit[] = {{0, 65, 0x00}, {1, 59, 32}, {0, 86, 0xA0}, {0, 88, 32}, {1, 52, 0x80}};
+
+// All-round: steps 1 and 2 share the lowest driver gain, the converter tells
+// them apart. Every other range: the converter 12 dB down.
+constexpr std::array<Sct3258Baseband::Audio::SpeakerSteps, VolumeRanges> speakerRanges()
+{
+    std::array<Sct3258Baseband::Audio::SpeakerSteps, VolumeRanges> ranges{};
+    for (std::size_t r = 0; r < ranges.size(); ++r) {
+        for (std::size_t i = 0; i < ranges[r].size(); ++i) {
+            const auto step = static_cast<std::uint8_t>(i + 1);
+            ranges[r][i] = {step, static_cast<std::uint8_t>(r != 0 ? 0xE8 : i == 0 ? 0xF0
+                                                                                   : 0)};
+        }
+    }
+    return ranges;
+}
+
 constexpr Sct3258Baseband::Audio TestAudio{
     .codec = Sct3258::CodecTlv320aic3204,
     .receive = Receive,
-    .digitalReceive = DigitalReceive,
     .transmit = Transmit,
-    .speakerPage = 1,
-    .speakerRegister = 0x10,
+    .speakerDriver = {1, 0x10},
     .speakerMuted = 0x40,
-    .speakerSteps = {0x3A, 0x3C, 0x3F, 2, 6, 8, 10, 12, 13, 15, 16, 18, 20, 22, 23},
+    .speakerConverter = {0, 65},
+    .speakerRanges = speakerRanges(),
     .trims = {{{1, 0x12}, {1, 0x13}, {1, 0x3C}}},
     .digitalSquelch = {},
     .analogSquelch = {},
@@ -85,7 +101,7 @@ TEST_CASE("start boots the chip, reads its versions, picks the codec and leaves 
     CHECK(chip.packets[4] == std::vector<std::uint8_t>{0x00, 0x10, 0x04});
     CHECK(chip.packets[5] == std::vector<std::uint8_t>{0x00, 0x10, 0x10});
     CHECK(chip.packets[6] == std::vector<std::uint8_t>{0x40, 0x00, 0x01, 52, 0x00, 0x00, 0x00}); // mic off
-    CHECK(chip.packets[7] == std::vector<std::uint8_t>{0x40, 0x00, 0x00, 65, 0xD4, 0x00, 0x00}); // DAC -22 dB
+    CHECK(chip.packets[7] == std::vector<std::uint8_t>{0x40, 0x00, 0x00, 65, 0xF0, 0x00, 0x00}); // the lowest step's converter level
     // The calibrated codec trims.
     CHECK(chip.packets[8] == std::vector<std::uint8_t>{0x40, 0x00, 0x01, 0x12, 0x04, 0x00, 0x00});
     CHECK(chip.packets[10] == std::vector<std::uint8_t>{0x40, 0x00, 0x01, 0x3C, 0x0C, 0x00, 0x00});
@@ -102,7 +118,7 @@ TEST_CASE("without a boot program or an answer the baseband reports why and stay
         CHECK(board.powerUps == 0);
         CHECK(baseband.info().problem != nullptr);
         CHECK_FALSE(baseband.running());
-        CHECK_FALSE(baseband.setSpeakerVolume(5));
+        CHECK_FALSE(baseband.setSpeakerVolume(5, VolumeRange::AllRound));
         CHECK_FALSE(baseband.playTone(1000, 100, 50));
     }
     {
@@ -119,16 +135,36 @@ TEST_CASE("without a boot program or an answer the baseband reports why and stay
     }
 }
 
-TEST_CASE("volume steps come from the board's table")
+TEST_CASE("a volume step sets the driver gain and the converter from its range")
 {
+    using Packets = std::vector<std::vector<std::uint8_t>>;
+    const auto driver = [](std::uint8_t v) { return std::vector<std::uint8_t>{0x40, 0x00, 0x01, 0x10, v, 0x00, 0x00}; };
+    const auto converter = [](std::uint8_t v) { return std::vector<std::uint8_t>{0x40, 0x00, 0x00, 65, v, 0x00, 0x00}; };
     FakeSct3258 chip;
     FakeBoard board;
     Sct3258 sct(chip, noDelay);
-    const Sct3258Baseband baseband(sct, board, Blob, TestAudio, testTrims);
-    CHECK(baseband.volumeRegister(0) == 0x40);
-    CHECK(baseband.volumeRegister(1) == 0x3A);
-    CHECK(baseband.volumeRegister(15) == 23);
-    CHECK(baseband.volumeRegister(99) == 23);
+    Sct3258Baseband baseband(sct, board, Blob, TestAudio, testTrims);
+    REQUIRE(baseband.start());
+    const auto set = [&](int step, VolumeRange range) {
+        chip.packets.clear();
+        CHECK(baseband.setSpeakerVolume(step, range));
+        return chip.packets;
+    };
+    // The converter goes out only when it changes.
+    CHECK(set(0, VolumeRange::AllRound) == Packets{driver(0x40)});
+    CHECK(set(1, VolumeRange::AllRound) == Packets{driver(1)});
+    CHECK(set(2, VolumeRange::AllRound) == Packets{converter(0), driver(2)});
+    CHECK(set(15, VolumeRange::AllRound) == Packets{driver(15)});
+    CHECK(set(99, VolumeRange::AllRound) == Packets{driver(15)});
+    CHECK(set(15, VolumeRange::Indoor) == Packets{converter(0xE8), driver(15)});
+
+    // While the microphone is connected the converter keeps the transmit
+    // level; the volume's comes back after it.
+    REQUIRE(baseband.setMicrophone(true));
+    CHECK(set(3, VolumeRange::AllRound) == Packets{driver(3)});
+    chip.packets.clear();
+    REQUIRE(baseband.setMicrophone(false));
+    CHECK(chip.packets.back() == converter(0));
 }
 
 TEST_CASE("volume, tone, codec writes and audio pins after start")
@@ -140,11 +176,11 @@ TEST_CASE("volume, tone, codec writes and audio pins after start")
     REQUIRE(baseband.start());
     chip.packets.clear();
 
-    CHECK(baseband.setSpeakerVolume(15));
+    CHECK(baseband.setSpeakerVolume(1, VolumeRange::AllRound));
     CHECK(baseband.playTone(1000, 300, 50));
     CHECK(baseband.codecWrite(1, 0x12, 0x04));
     REQUIRE(chip.packets.size() == 3);
-    CHECK(chip.packets[0] == std::vector<std::uint8_t>{0x40, 0x00, 0x01, 0x10, 0x17, 0x00, 0x00});
+    CHECK(chip.packets[0] == std::vector<std::uint8_t>{0x40, 0x00, 0x01, 0x10, 0x01, 0x00, 0x00});
     CHECK(chip.packets[1] == std::vector<std::uint8_t>{0x00, 0x1F, 0x01, 0x03, 0xE8, 0, 0, 0, 0, 0, 0, 0x20, 0, 0, 0, 0x01, 0x2C, 0, 1});
     CHECK(chip.packets[2] == std::vector<std::uint8_t>{0x40, 0x00, 0x01, 0x12, 0x04, 0x00, 0x00});
 }
@@ -264,21 +300,20 @@ TEST_CASE("digital receive: the old reception ends, then vocoder, layer 2, call 
     settings.colourCode = 7;
     settings.slot = 2;
     REQUIRE(baseband.setDigital(settings, 433'450'000, 433'450'000, true));
-    REQUIRE(chip.packets.size() == 12);
+    REQUIRE(chip.packets.size() == 11);
     // The packet manual's order. Without a calibration source, no DC offset
     // or demodulator gain.
     CHECK(chip.packets[0] == carrierOff);
     CHECK(chip.packets[1] == idle);
     CHECK(chip.packets[2] == std::vector<std::uint8_t>{0x00, 0x10, 0x0C});
-    CHECK(chip.packets[3] == std::vector<std::uint8_t>{0x40, 0x00, 0x00, 65, 0x00, 0x00, 0x00}); // digital levels
-    CHECK(chip.packets[4] == std::vector<std::uint8_t>{0x00, 0x1A, 0x02});
-    CHECK(chip.packets[5] == std::vector<std::uint8_t>{0x00, 0x1D, 0xFF});
-    CHECK(chip.packets[6] == std::vector<std::uint8_t>{0x00, 0x2F, 0x01});
-    CHECK(chip.packets[7] == std::vector<std::uint8_t>{0x08, 0x79, 0x41, 0x40, 0x43, 0x4C, 0x08});
-    CHECK(chip.packets[8] == std::vector<std::uint8_t>{0x08, 0x77, 0x07});
-    CHECK(chip.packets[9] == receive);
-    CHECK(chip.packets[10] == std::vector<std::uint8_t>{0x08, 0x6F, 0x02}); // the channel's slot alone
-    CHECK(chip.packets[11] == carrier);
+    CHECK(chip.packets[3] == std::vector<std::uint8_t>{0x00, 0x1A, 0x02});
+    CHECK(chip.packets[4] == std::vector<std::uint8_t>{0x00, 0x1D, 0xFF});
+    CHECK(chip.packets[5] == std::vector<std::uint8_t>{0x00, 0x2F, 0x01});
+    CHECK(chip.packets[6] == std::vector<std::uint8_t>{0x08, 0x79, 0x41, 0x40, 0x43, 0x4C, 0x08});
+    CHECK(chip.packets[7] == std::vector<std::uint8_t>{0x08, 0x77, 0x07});
+    CHECK(chip.packets[8] == receive);
+    CHECK(chip.packets[9] == std::vector<std::uint8_t>{0x08, 0x6F, 0x02}); // the channel's slot alone
+    CHECK(chip.packets[10] == carrier);
 
     // Direct: both slots.
     chip.packets.clear();
@@ -521,13 +556,12 @@ TEST_CASE("digital receive sends the calibrated DC offset and demodulator gain")
     dmm::services::dmr::ChannelSettings settings;
     settings.slot = 2;
     REQUIRE(baseband.setDigital(settings, 438'075'000, 438'075'000, true));
-    REQUIRE(chip.packets.size() == 16);
-    CHECK(chip.packets[3] == std::vector<std::uint8_t>{0x40, 0x00, 0x00, 65, 0x00, 0x00, 0x00}); // DAC 0 dB
-    CHECK(chip.packets[4] == std::vector<std::uint8_t>{0x00, 0x39, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12});
-    CHECK(chip.packets[5] == std::vector<std::uint8_t>{0x00, 0x1C, 0x08, 0x00});
-    CHECK(chip.packets[6] == std::vector<std::uint8_t>{0x00, 0x69, 0x05, 0x40});
-    CHECK(chip.packets[7] == std::vector<std::uint8_t>{0x00, 0x2C, 0x08, 0x00}); // modulator gain before any transmission
-    CHECK(chip.packets[14] == std::vector<std::uint8_t>{0x08, 0x6F, 0x02});      // the channel's slot alone
+    REQUIRE(chip.packets.size() == 15);
+    CHECK(chip.packets[3] == std::vector<std::uint8_t>{0x00, 0x39, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12});
+    CHECK(chip.packets[4] == std::vector<std::uint8_t>{0x00, 0x1C, 0x08, 0x00});
+    CHECK(chip.packets[5] == std::vector<std::uint8_t>{0x00, 0x69, 0x05, 0x40});
+    CHECK(chip.packets[6] == std::vector<std::uint8_t>{0x00, 0x2C, 0x08, 0x00}); // modulator gain before any transmission
+    CHECK(chip.packets[13] == std::vector<std::uint8_t>{0x08, 0x6F, 0x02});      // the channel's slot alone
     chip.packets.clear();
     REQUIRE(baseband.setDigital(settings, 145'000'000, 145'000'000, false));
     REQUIRE(chip.packets.size() == 5);                                     // no values for this band; the vocoder stays
@@ -695,7 +729,7 @@ TEST_CASE("switching off idles the chip, then puts it and the codec into low pow
 
     chip.packets.clear();
     CHECK_FALSE(baseband.setWorkMode(dmm::services::BasebandWorkMode::Receive));
-    CHECK_FALSE(baseband.setSpeakerVolume(5));
+    CHECK_FALSE(baseband.setSpeakerVolume(5, VolumeRange::AllRound));
     CHECK_FALSE(baseband.setMicrophone(true));
     dmm::services::dmr::ChannelSettings settings;
     settings.colourCode = 1;
