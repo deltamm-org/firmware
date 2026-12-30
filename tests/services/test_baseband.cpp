@@ -159,6 +159,23 @@ TEST_CASE("a volume step sets the driver gain and the converter from its range")
     CHECK(set(99, VolumeRange::AllRound) == Packets{driver(15)});
     CHECK(set(15, VolumeRange::Indoor) == Packets{converter(0xE8), driver(15)});
 
+    // Muted, the driver stays silent through volume steps, and gets the
+    // last one's gain back; a repeated order sends nothing.
+    const auto mute = [&](bool muted) {
+        chip.packets.clear();
+        CHECK(baseband.muteSpeaker(muted));
+        return chip.packets;
+    };
+    CHECK(mute(false).empty());
+    CHECK(mute(true) == Packets{driver(0x40)});
+    CHECK(mute(true).empty());
+    CHECK(set(4, VolumeRange::Indoor) == Packets{driver(0x40)});
+    CHECK(mute(false) == Packets{driver(4)});
+    CHECK(set(0, VolumeRange::Indoor) == Packets{driver(0x40)});
+    CHECK(mute(true) == Packets{driver(0x40)});
+    CHECK(mute(false) == Packets{driver(0x40)});
+    CHECK(set(15, VolumeRange::Indoor) == Packets{driver(15)});
+
     // While the microphone is connected the converter keeps the transmit
     // level; the volume's comes back after it.
     REQUIRE(baseband.setMicrophone(true));

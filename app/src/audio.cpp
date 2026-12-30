@@ -54,6 +54,7 @@ void audioMain(void *)
     static services::Speaker speaker{*hardware};
     int volume = -1;
     services::VolumeRange range = volumeRange.load();
+    bool kept = keepAmplifier.load();
     bool receiveWanted = false;
     while (!os::stopRequested()) {
         // Switched off, nothing but a beep holds the amplifier on, even when
@@ -61,8 +62,11 @@ void audioMain(void *)
         const bool on = !system::switchedOff();
         speaker.setKeepAmplifier(on && keepAmplifier.load());
         speaker.setReceiveAudio(on && receiveWanted);
-        if (range != volumeRange.load()) {
+        // The radio task mutes the receive audio by the amplifier's setting
+        // too, and takes it with the volume.
+        if (range != volumeRange.load() || kept != keepAmplifier.load()) {
             range = volumeRange.load();
+            kept = keepAmplifier.load();
             if (volume >= 0) {
                 radio::post(radio::SpeakerVolume{static_cast<std::uint8_t>(volume), range});
             }

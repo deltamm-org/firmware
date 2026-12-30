@@ -57,9 +57,10 @@ covers the keypad, side keys and knob, with auto lock and forced lock.
 **Audio.** The volume knob goes from very quiet to loud, the same on FM
 and DMR, or follows the codeplug's maximum volume. Microphone gain in dB
 for FM and for DMR, or the codeplug's levels. The speaker amplifier can
-stay on between sounds, so an earpiece does not pop. A faint hiss is then
-heard between calls too; with battery save it comes and goes as the
-receiver sleeps. For a steady sound, turn battery save off.
+stay on between sounds, so an earpiece does not pop. A faint hiss, and the
+buzz of DMR signals, are then heard between calls too, and battery save is
+audible: they come and go as the receiver sleeps. For a steady sound, turn
+battery save off.
 
 **Text input.** Text written on the keypad as on classic mobile phones,
 with predictive text in English and, when chosen at build time, Finnish:

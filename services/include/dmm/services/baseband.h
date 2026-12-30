@@ -47,6 +47,9 @@ enum class BasebandWorkMode : std::uint8_t
 /// - running(): true from a start() that succeeded until the next start()
 ///   or switchOff(); reads no hardware.
 /// - setSpeakerVolume(step, range): 0..SpeakerVolumeSteps, within range.
+/// - muteSpeaker(muted): silences the receive audio without changing the
+///   volume, or lets it through again. Kept across restarts. False unless
+///   the chip runs and took it.
 /// - playTone(hz, ms, percent): a tone on the speaker path at @p percent
 ///   of full scale.
 /// - setAnalog(wide): analog FM; the chip filters and levels the audio in
@@ -121,6 +124,7 @@ concept Baseband = requires(T &bb, const T &state, int step, std::uint16_t hz, s
     { bb.info() } -> std::same_as<BasebandInfo>;
     { state.running() } -> std::same_as<bool>;
     { bb.setSpeakerVolume(step, VolumeRange::AllRound) } -> std::same_as<bool>;
+    { bb.muteSpeaker(on) } -> std::same_as<bool>;
     { bb.playTone(hz, ms, percent) } -> std::same_as<bool>;
     { bb.setAnalog(on) } -> std::same_as<bool>;
     { bb.setWorkMode(mode) } -> std::same_as<bool>;

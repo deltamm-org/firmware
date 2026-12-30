@@ -269,8 +269,24 @@ bool Sct3258Baseband::setSpeakerVolume(int step, VolumeRange range)
     }
     // The transmitted voice passes the converter too: its level stays.
     const bool converter = m_transmitLevels || writeSpeakerConverter();
-    const std::uint8_t driver = step <= 0 ? m_audio.speakerMuted : speakerLevel().driver;
-    return m_chip.codecWrite(m_audio.speakerDriver.page, m_audio.speakerDriver.reg, driver) && converter;
+    return writeSpeakerDriver() && converter;
+}
+
+bool Sct3258Baseband::muteSpeaker(bool muted)
+{
+    if (m_speakerMuted == muted) {
+        return m_info.running;
+    }
+    m_speakerMuted = muted;
+    // Not taken once, it is sent again: a speaker left muted loses a call.
+    return m_info.running && (writeSpeakerDriver() || writeSpeakerDriver());
+}
+
+bool Sct3258Baseband::writeSpeakerDriver()
+{
+    const bool muted = m_speakerMuted || m_volumeStep <= 0;
+    const std::uint8_t driver = muted ? m_audio.speakerMuted : speakerLevel().driver;
+    return m_chip.codecWrite(m_audio.speakerDriver.page, m_audio.speakerDriver.reg, driver);
 }
 
 bool Sct3258Baseband::writeSpeakerConverter()

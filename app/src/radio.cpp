@@ -297,6 +297,18 @@ bool basebandRunning()
     return running;
 }
 
+// Kept on, the speaker amplifier stays connected to the receive audio, so
+// the baseband mutes that while the speaker is closed.
+[[gnu::noinline]] void muteClosedSpeaker()
+{
+    const bool muted = audio::amplifierKept() && !speakerOpen;
+    withBaseband([muted](auto &b) {
+        if (!b.muteSpeaker(muted) && b.running()) {
+            log::warning("baseband") << "speaker not " << (muted ? "muted" : "unmuted");
+        }
+    });
+}
+
 void setSpeaker(bool open)
 {
     if (open == speakerOpen) {
@@ -314,6 +326,7 @@ void setSpeaker(bool open)
     if (!fmChannel.digital) {
         withBaseband([open](auto &b) { b.setCarrier(open); });
     }
+    muteClosedSpeaker();
     audio::post(audio::ReceiveAudio{open});
 }
 
@@ -1993,6 +2006,7 @@ void handle(Message &message)
                    [](const SpeakerVolume &v) {
                        speakerVolume = v.step;
                        volumeRange = v.range;
+                       muteClosedSpeaker();
                        withBaseband([&v](auto &b) {
                            const bool ok = b.setSpeakerVolume(v.step, v.range);
                            log::info("baseband") << "speaker volume " << v.step << ": " << (ok ? "set" : "refused");

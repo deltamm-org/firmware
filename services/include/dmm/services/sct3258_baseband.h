@@ -130,6 +130,7 @@ public:
     /// Takes effect at once; while the microphone is connected, the
     /// converter's part of it only after that.
     bool setSpeakerVolume(int step, VolumeRange range);
+    bool muteSpeaker(bool muted);
     bool playTone(std::uint16_t hz, std::uint16_t ms, int percent);
     /// Also writes the codec trims if start() could not.
     bool setAnalog(bool wide);
@@ -191,6 +192,7 @@ private:
     /// The microphone gain for the current mode, then the transmit writes.
     bool writeTransmit();
     /// The converter's level for the volume, if it changes.
+    bool writeSpeakerDriver();
     bool writeSpeakerConverter();
     void writeTrims(const Trims &trims);
     bool selectVocoder(std::uint8_t vocoder);
@@ -207,6 +209,7 @@ private:
     std::uint8_t m_vocoder = 0;
     bool m_voiceEnhancement = false;
     int m_volumeStep = 0;
+    bool m_speakerMuted = false;
     VolumeRange m_volumeRange = VolumeRange::AllRound;
     // The codec has the transmit levels.
     bool m_transmitLevels = false;
