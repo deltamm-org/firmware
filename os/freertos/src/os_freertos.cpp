@@ -139,6 +139,14 @@ bool queueSend(QueueControl &q, const void *item, std::uint32_t timeoutMs)
     return xQueueSend(queueHandle(q), item, toTicks(timeoutMs)) == pdPASS;
 }
 
+bool queueSendFromInterrupt(QueueControl &q, const void *item)
+{
+    BaseType_t woken = pdFALSE;
+    const bool sent = xQueueSendFromISR(queueHandle(q), item, &woken) == pdPASS;
+    portYIELD_FROM_ISR(woken);
+    return sent;
+}
+
 bool queueReceive(QueueControl &q, void *item, std::uint32_t timeoutMs)
 {
     return xQueueReceive(queueHandle(q), item, toTicks(timeoutMs)) == pdPASS;

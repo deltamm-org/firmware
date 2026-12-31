@@ -120,6 +120,7 @@ void CdcAcm::onOut(std::uint8_t address)
         m_rx.push(packet[i]);
     }
     m_controller->armOut(m_outEndpoint);
+    m_received();
 }
 
 void CdcAcm::acceptHeldPacket()

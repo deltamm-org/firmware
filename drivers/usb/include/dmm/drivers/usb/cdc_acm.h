@@ -5,6 +5,7 @@
 
 #include "dmm/drivers/usb/descriptors.h"
 #include "dmm/drivers/usb/device.h"
+#include "dmm/lib/fn_ref.h"
 #include "dmm/lib/ring_buffer.h"
 
 #include <atomic>
@@ -38,6 +39,10 @@ public:
     /// Copies up to @p data.size() received bytes and returns how many.
     std::size_t read(std::span<std::uint8_t> data);
 
+    /// Calls @p received from the USB interrupt each time bytes have
+    /// arrived for read(). Set it before the device starts.
+    void notifyReceived(lib::FnRef<void()> received) { m_received = received; }
+
     void onConfigured(hal::UsbDeviceController &controller) override;
     void onDisconnected() override;
     bool ownsInterface(std::uint8_t interface) const override;
@@ -49,6 +54,7 @@ public:
 private:
     void sendNextPacket();
     void acceptHeldPacket();
+    static void noNotice() {}
 
     std::uint8_t m_commInterface;
     std::uint8_t m_notifyEndpoint;
@@ -65,6 +71,7 @@ private:
     lib::RingBuffer<std::uint8_t, RxBufferBytes> m_rx;
     std::uint8_t m_packet[CdcDataPacketSize]{};
     std::size_t m_heldBytes = 0;
+    lib::FnRef<void()> m_received = noNotice;
 };
 
 } // namespace dmm::drivers::usb

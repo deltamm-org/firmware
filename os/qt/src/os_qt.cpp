@@ -152,6 +152,11 @@ bool queueSend(QueueControl &q, const void *item, std::uint32_t timeoutMs)
     return true;
 }
 
+bool queueSendFromInterrupt(QueueControl &q, const void *item)
+{
+    return queueSend(q, item, 0);
+}
+
 bool queueReceive(QueueControl &q, void *item, std::uint32_t timeoutMs)
 {
     auto *s = static_cast<QueueSync *>(q.impl);

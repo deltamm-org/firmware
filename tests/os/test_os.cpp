@@ -62,6 +62,14 @@ TEST_CASE("tasks exchange messages through queues")
     Ping none{};
     CHECK_FALSE(replies.receive(none, 20));
 
+    CHECK(replies.sendFromInterrupt(Ping{7}));
+    REQUIRE(replies.receive(none, 0));
+    CHECK(none.value == 7);
+    for (int i = 0; i < 4; ++i) {
+        CHECK(replies.sendFromInterrupt(Ping{i}));
+    }
+    CHECK_FALSE(replies.sendFromInterrupt(Ping{4}));
+
     adderA.start("adderA", 2, add, nullptr);
     adderB.start("adderB", 2, add, nullptr);
     while (finished.load() < 2) {

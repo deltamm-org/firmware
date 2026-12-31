@@ -133,7 +133,7 @@ port speaks DeltaMM's own binary protocol (`services/data_link.h`):
 requests start with 0xDD, which no command of the radio's programming
 protocol starts with. The same port speaks that programming protocol
 (`d878uv2_programming`). In program mode the port carries only that
-protocol, and the link task looks at it every millisecond.
+protocol, and received bytes wake the link task at once.
 
 ## Update mode
 

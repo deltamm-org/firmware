@@ -101,6 +101,13 @@ public:
         return detail::queueSend(m_control, &msg, timeoutMs);
     }
 
+    /// Copies @p msg in from an interrupt; false when full. A task waiting
+    /// for it runs as soon as the interrupt ends.
+    bool sendFromInterrupt(const T &msg)
+    {
+        return detail::queueSendFromInterrupt(m_control, &msg);
+    }
+
     /// Copies the oldest message out. Waits up to @p timeoutMs; false on timeout.
     bool receive(T &msg, Ticks timeoutMs = WaitForever)
     {
