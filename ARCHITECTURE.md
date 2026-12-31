@@ -115,16 +115,25 @@ drawing goes straight to the panel.
 
 The data flash is read through `services::Storage`, which follows the
 radio's bad-block table; the tasks that read it share it behind a lock.
-Only the codeplug is written, by `D878Uv2CodeplugWriter`, for the PC
-programming protocol and for settings changed on the radio
-(`docs/settings-storage.md`), never both at once. Each 128 KB codeplug
-block is kept twice, and the last 8 bytes of a copy mark it: 55 55 AA AA
-in bytes 4-7 when valid, AA AA 55 55 in bytes 0-3 once superseded. A write fills the other copy page by
-page from the valid one with the new data on top, marks it valid, then
-marks the old one superseded, so an interrupted write leaves the old
-block. Writes are limited to the codeplug's blocks, the contact ID table
-and callsign limits among them; calibration and the radio's own data are
-never written.
+Only the codeplug and the user directory are written, by
+`D878Uv2CodeplugWriter`, for the PC programming protocol and for settings
+changed on the radio (`docs/settings-storage.md`), never both at once.
+Each 128 KB block of them is kept twice, and the last 8 bytes of a copy
+mark it: 55 55 AA AA in bytes 4-7 when valid, AA AA 55 55 in bytes 0-3
+once superseded. A write fills the other copy, marks it valid, then marks
+the old one superseded, so an interrupted write leaves the old block.
+
+- A codeplug block is merged: filled page by page from the valid copy
+  with the new data on top. It takes over as soon as it is complete.
+- The contact ID table and the user directory (hundreds of blocks with a
+  large contact list) are replaced: the new copies hold only what the PC
+  sends. They take over only when the PC ends its session, one after
+  another once its "END" is answered; a session that does not get there,
+  or whose user directory is not whole by then, changes none of them. Power
+  lost during that step can leave some blocks old and some new, each with a
+  valid copy.
+
+Calibration and the radio's own data are never written.
 
 ## PC protocol
 

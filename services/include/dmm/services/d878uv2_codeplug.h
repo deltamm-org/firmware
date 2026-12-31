@@ -101,25 +101,37 @@ private:
     std::size_t m_cachedCount = 0;
 };
 
-/// Writes codeplug data as codeplug tools send it: in rising address
-/// order, in pieces of any size. Each 128 KB block it touches gets a new
-/// copy in the block's other half: erased, filled page by page from the
-/// valid copy with the new data on top, its last page marked valid, then
-/// the old copy marked superseded. Until then the old copy stays valid, so
-/// an interrupted write leaves the codeplug as it was. Only the codeplug's
-/// own blocks are written: never calibration, radio data or system areas.
+/// Writes codeplug data as codeplug tools send it, in pieces of any size.
+/// Each 128 KB block it touches gets a new copy in the block's other half;
+/// the old copy stays valid until the new one is complete, so an
+/// interrupted write leaves the block as it was. Only the codeplug's own
+/// blocks and the user directory's are written: never calibration, radio
+/// data or system areas.
+///
+/// A codeplug block is merged: its new copy is filled page by page from
+/// the valid copy with the new data on top, and takes over as soon as the
+/// block is done. Merged data comes in rising address order.
+///
+/// The contact ID table and the user directory are replaced: a new copy
+/// holds only what is sent. These blocks come in any order, also between
+/// merged ones; one that is returned to after another starts afresh, and a
+/// page returned to takes only data for places not sent yet. As the parts
+/// refer to each other and may span hundreds of blocks, none takes over
+/// before commit(), which switches them one after another.
 class D878Uv2CodeplugWriter
 {
 public:
-    /// The addresses codeplugs use: from the first channel bank to below
-    /// the radio's own data at 0x02F00000, and the contact ID table and
-    /// the callsign limits at 0x04800000.
     struct Range
     {
         std::uint32_t first;
         std::uint32_t end;
     };
-    static constexpr Range Ranges[] = {{0x00800000, 0x02F00000}, {0x04800000, 0x04880000}};
+    /// The addresses codeplugs use: from the first channel bank to below
+    /// the radio's own data at 0x02F00000.
+    static constexpr Range Merged{0x00800000, 0x02F00000};
+    /// The user IDs, the contact ID table and the number of users; then
+    /// the user records.
+    static constexpr Range Replaced[] = {{0x04000000, 0x04880000}, {0x05500000, 0x0D200000}};
 
     /// Every this many pages programmed, the writer calls its pause, which
     /// by default sleeps for a tick: a block takes many pages, and tasks of
@@ -132,38 +144,76 @@ public:
     {
     }
 
-    /// Takes @p data for @p address. False if refused (outside the
-    /// codeplug, or below data already written) or the flash failed; after
-    /// a failure every write is refused.
+    /// Takes @p data for @p address. False if refused (outside the ranges,
+    /// or merged data below what is already written) or the flash failed;
+    /// after a failure every write is refused.
     bool write(std::uint32_t address, std::span<const std::uint8_t> data);
 
-    /// Completes the block in progress; false on a failure.
+    /// Completes the block in progress; false on a failure. Replaced blocks
+    /// then wait for commit().
     bool finish();
 
-    /// Drops the block in progress, whose old copy stays valid; for a
-    /// write that never finished. Writing can start again.
+    /// Replaced blocks waiting for commit().
+    std::size_t waiting() const;
+
+    /// @p address is in a block that is replaced.
+    static bool replaces(std::uint32_t address);
+
+    /// After finish(): the waiting blocks hold a whole user directory, or
+    /// nothing of one. Whole: the number of users, an ID for each, and the
+    /// records up to the callsign of the last.
+    bool wholeDirectory();
+
+    /// Lets the waiting blocks take over, after finish(). False if one did
+    /// not: its old copy stays valid. Cut short, some have taken over and
+    /// some not.
+    bool commit();
+
+    /// Drops the block in progress and those waiting, whose old copies stay
+    /// valid; for a write that never finished. Writing can start again.
     void abandon()
     {
         m_open = false;
         m_failed = false;
         m_wrote = false;
+        m_mergedEnd = 0;
+        dropWaiting();
     }
 
-    /// Something was written since the last finish.
+    /// A merged block was written since the last finish.
     bool wrote() const { return m_wrote; }
 
 private:
     static constexpr std::uint32_t BlockBytes = D878Uv2Storage::BlockBytes;
+    static constexpr std::uint32_t PairBytes = 2 * BlockBytes;
     static constexpr std::uint32_t PageBytes = drivers::storage::SpiNand::PageBytes;
     static constexpr std::uint32_t Pages = BlockBytes / PageBytes;
+    static constexpr std::uint32_t FirstReplaced = Replaced[0].first;
+    static constexpr std::uint32_t ReplacedPairs = (Replaced[1].end - FirstReplaced) / PairBytes;
 
     // The whole of a write is checked before the flash is touched; one
     // write stays within one block.
     bool allowed(std::uint32_t address, std::size_t size) const;
-    bool startBlock(std::uint32_t block);
+    bool startBlock(std::uint32_t block, std::uint32_t page);
+    bool turnTo(std::uint32_t page);
     bool loadPage(std::uint32_t page);
     bool programPage();
     bool finishBlock();
+    bool takeOver(std::uint32_t block);
+    // The valid copy of @p block and the other one; false if that could not
+    // be read.
+    bool findCopies(std::uint32_t block, std::uint32_t &valid, std::uint32_t &other);
+    static std::uint32_t pairOf(std::uint32_t address) { return (address - FirstReplaced) / PairBytes; }
+    // Whether @p bytes of data that fills @p bankBytes of each block from
+    // @p first on have come.
+    bool arrived(std::uint32_t first, std::uint32_t bankBytes, std::uint32_t bytes) const;
+    void noteRecords();
+    void dropWaiting()
+    {
+        m_sent.fill(0);
+    }
+    bool erase(std::uint32_t copy);
+    void countProgram();
     static void sleepOneTick();
 
     D878Uv2Storage &m_storage;
@@ -173,11 +223,20 @@ private:
     bool m_open = false;
     bool m_failed = false;
     bool m_wrote = false;
-    std::uint32_t m_block = 0;  // the block as codeplugs address it
-    std::uint32_t m_source = 0; // its valid copy
-    std::uint32_t m_target = 0; // the copy being written
-    std::uint32_t m_page = 0;   // in the buffer
+    bool m_replacing = false;      // the open block is a replaced one
+    std::uint32_t m_mergedEnd = 0; // merged blocks below this are open or done
+    std::uint32_t m_block = 0;     // the block as codeplugs address it
+    std::uint32_t m_source = 0;    // its valid copy
+    std::uint32_t m_target = 0;    // the copy being written
+    std::uint32_t m_page = 0;      // in the buffer
     std::array<std::uint8_t, PageBytes> m_buffer{};
+    std::uint32_t m_blockBytes = 0; // written to the open block
+    // For each block of user IDs, which are the first replaced ones: the
+    // highest place of a record in it.
+    std::array<std::uint32_t, 32> m_lastRecord{};
+    // For each block pair from FirstReplaced on: half the bytes written to
+    // it, at least 1; 0 if it does not wait for commit().
+    std::array<std::uint16_t, ReplacedPairs> m_sent{};
 };
 
 } // namespace dmm::services

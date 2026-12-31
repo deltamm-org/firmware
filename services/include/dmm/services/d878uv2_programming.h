@@ -10,6 +10,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 
 namespace dmm::services {
@@ -27,8 +28,16 @@ namespace dmm::services {
 ///   "END"                           leaves program mode; answer 06
 /// Addresses are big-endian codeplug addresses. The sum is the low byte of
 /// the address, length and data bytes added up. A write the codeplug
-/// writer refuses is answered 15. "END" completes the writing; program
-/// mode ending without it drops the block in progress.
+/// writer refuses is answered 15. "END" completes the writing: it is
+/// answered once everything is on the flash, then the contact ID table and
+/// user directory take over. They are dropped, and "END" is answered 15,
+/// - if the user directory is not whole, or
+/// - if a write for them was refused, or any came garbled or in part, and
+///   was not sent again.
+/// Program mode ending without "END" drops what was not completed, as does
+/// a "PROGRAM" in it; that one starts a new session, or, once codeplug
+/// blocks were written, ends program mode unanswered, as the radio must
+/// start again first.
 class D878Uv2Programming
 {
 public:
@@ -60,6 +69,9 @@ public:
     bool beginLocalWrite();
     void endLocalWrite() { m_localWrite.store(false); }
     static constexpr os::Ticks LocalWriteWaitMs = 1500;
+    /// A second "PROGRAM" this soon after the first was sent before its
+    /// answer, and gets none of its own.
+    static constexpr os::Ticks RepeatMs = 500;
 
     /// True once after a program mode in which the codeplug was written:
     /// the radio should start again with it.
@@ -72,6 +84,10 @@ public:
 
 private:
     void command(Writer write);
+    void startSession(os::Ticks now, Writer write);
+    void endSession(Writer write);
+    bool takeWrite();
+    void dropHalfCommand();
     void leave();
 
     D878Uv2Codeplug &m_codeplug;
@@ -79,6 +95,13 @@ private:
     std::atomic<bool> m_program{false};
     std::atomic<bool> m_localWrite{false};
     bool m_changed = false;
+    // The address of a write that is missing, until the next write; true
+    // once that was not the same one again.
+    std::optional<std::uint32_t> m_missing;
+    bool m_incomplete = false;
+    // When the session started, and that nothing but that came since.
+    os::Ticks m_startedAt = 0;
+    bool m_fresh = false;
     std::size_t m_matched = 0; // of "PROGRAM", outside program mode
     std::uint8_t m_command[24]{};
     std::size_t m_have = 0;

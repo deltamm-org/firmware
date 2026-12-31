@@ -6,6 +6,7 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <string>
@@ -35,6 +36,7 @@ struct Session
     D878Uv2Codeplug codeplug{storage};
     D878Uv2CodeplugWriter writer{storage, codeplug};
     D878Uv2Programming p{codeplug, writer};
+    D878Uv2Programming *radio = &p; // what send() talks to
     Bytes out;
     std::uint32_t now = 0;
 
@@ -52,7 +54,7 @@ struct Session
     Bytes send(const Bytes &in)
     {
         out.clear();
-        p.feed(in, now, [this](std::span<const std::uint8_t> b) { out.insert(out.end(), b.begin(), b.end()); });
+        radio->feed(in, now, [this](std::span<const std::uint8_t> b) { out.insert(out.end(), b.begin(), b.end()); });
         return out;
     }
     Bytes send(const std::string &in) { return send(Bytes(in.begin(), in.end())); }
@@ -240,4 +242,477 @@ TEST_CASE("programming: a PC that went away without END lets local writes in aft
     CHECK_FALSE(s.p.active(s.now));
     CHECK(s.p.beginLocalWrite());
     s.p.endLocalWrite();
+}
+
+namespace {
+
+std::uint32_t bcd(std::uint32_t id)
+{
+    std::uint32_t out = 0;
+    for (int shift = 0; shift < 32; shift += 4, id /= 10) {
+        out |= (id % 10) << shift;
+    }
+    return out;
+}
+
+void put32(Bytes &out, std::uint32_t v)
+{
+    for (int i = 0; i < 4; ++i) {
+        out.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
+    }
+}
+
+// Test user @p n: made-up ID, name and callsign.
+std::uint32_t userId(std::uint32_t n)
+{
+    return 1'000'000 + 3 * n;
+}
+std::string userName(std::uint32_t n, char version)
+{
+    return std::string(1, version) + " user " + std::to_string(n);
+}
+
+// Writes a contact list as codeplug tools do: the IDs, their number, then
+// the records, each in banks.
+struct ListSession : Session
+{
+    static constexpr std::uint32_t BankStride = 0x40000;
+
+    int writes = 0;    // sent or skipped so far
+    int cutAfter = -1; // only this many are sent
+    int skipped = -1;  // this one is not
+    std::string lastCity = "City";
+
+    // False once a write is not answered 06.
+    bool sendBank(std::uint32_t address, const std::uint8_t *data, std::size_t size)
+    {
+        for (std::size_t at = 0; at < size; at += 16) {
+            Bytes w = writeCommand(address + static_cast<std::uint32_t>(at), 0xFF);
+            std::uint8_t sum = 0;
+            for (std::size_t i = 1; i < 22; ++i) {
+                if (i >= 6 && at + i - 6 < size) {
+                    w[i] = data[at + i - 6];
+                }
+                sum = static_cast<std::uint8_t>(sum + w[i]);
+            }
+            w[22] = sum;
+            const int n = writes++;
+            if ((cutAfter < 0 || n < cutAfter) && n != skipped && send(w) != Bytes{0x06}) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    bool sendBanks(std::uint32_t address, const Bytes &data, std::size_t bankBytes)
+    {
+        for (std::size_t at = 0; at < data.size(); at += bankBytes, address += BankStride) {
+            if (!sendBank(address, &data[at], std::min(bankBytes, data.size() - at))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    bool sendList(std::uint32_t users, char version)
+    {
+        Bytes ids;
+        Bytes records;
+        for (std::uint32_t n = 0; n < users; ++n) {
+            put32(ids, bcd(userId(n)) << 1);
+            put32(ids, static_cast<std::uint32_t>(records.size()));
+            records.insert(records.end(), 6, 0);
+            for (const std::string &text : {userName(n, version), n + 1 == users ? lastCity : std::string("City"), "T" + std::to_string(n % 1000)}) {
+                records.insert(records.end(), text.begin(), text.end());
+                records.push_back(0);
+            }
+            records.insert(records.end(), 3, 0);
+        }
+        Bytes count;
+        put32(count, users);
+        put32(count, 0x05500000 + static_cast<std::uint32_t>(records.size()));
+        count.resize(16, 0);
+        return sendBanks(0x04000000, ids, 128'000) && sendBanks(0x04840000, count, 16) &&
+            sendBanks(0x05500000, records, 100'000);
+    }
+
+    std::uint8_t valueAt(std::uint32_t address)
+    {
+        D878Uv2Codeplug fresh(storage);
+        std::uint8_t value = 0;
+        fresh.read(address, std::span(&value, 1));
+        return value;
+    }
+
+    // The name of user @p n as the radio finds it after a restart.
+    std::string nameOf(std::uint32_t n)
+    {
+        D878Uv2Codeplug fresh(storage);
+        D878Uv2Codeplug::DmrUser user;
+        return fresh.dmrUser(userId(n), user) ? std::string(user.name.data()) : std::string();
+    }
+
+    // Users 0 to @p users are all found, with the right name and callsign.
+    bool holds(std::uint32_t users, char version)
+    {
+        D878Uv2Codeplug fresh(storage);
+        D878Uv2Codeplug::DmrUser user;
+        for (std::uint32_t n = 0; n < users; ++n) {
+            if (!fresh.dmrUser(userId(n), user) || std::string(user.name.data()) != userName(n, version) ||
+                std::string(user.callsign.data()) != "T" + std::to_string(n % 1000)) {
+                return false;
+            }
+        }
+        return true;
+    }
+};
+
+} // namespace
+
+TEST_CASE("programming: a contact list over many banks replaces the old one at END")
+{
+    ListSession s;
+    // Two banks of IDs, six of records.
+    constexpr std::uint32_t Users = 17'000;
+    s.send("PROGRAM");
+    REQUIRE(s.sendList(Users, 'A'));
+    CHECK(s.nameOf(0).empty());
+    CHECK(s.send("END") == Bytes{0x06});
+    CHECK(s.p.takeCodeplugChanged());
+    bool all = true;
+    for (std::uint32_t n = 0; n < Users; n += 7) {
+        all = all && s.nameOf(n) == userName(n, 'A');
+    }
+    CHECK(all);
+    CHECK(s.nameOf(15'999) == userName(15'999, 'A'));
+    CHECK(s.nameOf(16'000) == userName(16'000, 'A'));
+    CHECK(s.nameOf(Users - 1) == userName(Users - 1, 'A'));
+    CHECK(s.nameOf(Users).empty());
+
+    // A shorter list: the users past its end are gone, also those in banks
+    // it does not touch.
+    s.send("PROGRAM");
+    REQUIRE(s.sendList(100, 'B'));
+    CHECK(s.nameOf(5) == userName(5, 'A'));
+    CHECK(s.send("END") == Bytes{0x06});
+    CHECK(s.nameOf(5) == userName(5, 'B'));
+    CHECK(s.nameOf(99) == userName(99, 'B'));
+    CHECK(s.nameOf(100).empty());
+    CHECK(s.nameOf(16'500).empty());
+}
+
+TEST_CASE("programming: a contact list that was not completed changes nothing")
+{
+    ListSession s;
+    s.send("PROGRAM");
+    REQUIRE(s.sendList(50, 'A'));
+    CHECK(s.send("END") == Bytes{0x06});
+    CHECK(s.p.takeCodeplugChanged());
+
+    s.send("PROGRAM");
+    REQUIRE(s.sendList(60, 'B'));
+    SUBCASE("the PC goes quiet")
+    {
+        s.now += D878Uv2Programming::IdleMs;
+        CHECK_FALSE(s.p.active(s.now));
+        CHECK_FALSE(s.p.takeCodeplugChanged());
+    }
+    SUBCASE("a refused write, then END")
+    {
+        CHECK(s.send(writeCommand(0x05520000, 0x11)) == Bytes{0x15});
+        CHECK(s.send("END") == Bytes{0x15});
+        CHECK_FALSE(s.p.takeCodeplugChanged());
+    }
+    SUBCASE("a write garbled on the way, then END")
+    {
+        Bytes bad = writeCommand(0x05500000, 0x11);
+        bad[22] ^= 1;
+        CHECK(s.send(bad) == Bytes{0x15});
+        CHECK(s.send("END") == Bytes{0x15});
+        CHECK_FALSE(s.p.takeCodeplugChanged());
+    }
+    SUBCASE("the PC starts over, and leaves")
+    {
+        CHECK(s.send("PROGRAM") == Bytes{'Q', 'X', 0x06});
+        CHECK(s.p.active(s.now));
+        CHECK(s.send("END") == Bytes{0x06});
+        CHECK_FALSE(s.p.takeCodeplugChanged());
+    }
+    CHECK_FALSE(s.p.active(s.now));
+    CHECK(s.nameOf(49) == userName(49, 'A'));
+    CHECK(s.nameOf(55).empty());
+
+    // The next attempt goes through.
+    s.send("PROGRAM");
+    REQUIRE(s.sendList(60, 'C'));
+    CHECK(s.send("END") == Bytes{0x06});
+    CHECK(s.p.takeCodeplugChanged());
+    CHECK(s.nameOf(55) == userName(55, 'C'));
+}
+
+TEST_CASE("programming: END after a contact list cut short or with a gap keeps the old list")
+{
+    constexpr std::uint32_t Old = 8;
+    constexpr std::uint32_t New = 12;
+    ListSession s;
+    const auto sendOld = [&s] {
+        s.cutAfter = -1;
+        s.skipped = -1;
+        s.send("PROGRAM");
+        REQUIRE(s.sendList(Old, 'A'));
+        REQUIRE(s.send("END") == Bytes{0x06});
+        REQUIRE(s.p.takeCodeplugChanged());
+    };
+    s.send("PROGRAM");
+    REQUIRE(s.sendList(New, 'B'));
+    const int total = s.writes;
+    sendOld();
+    int kept = 0;
+    // Cut short after each write but the last, then without each one.
+    for (int i = 1; i < 2 * total; ++i) {
+        CAPTURE(i);
+        s.writes = 0;
+        s.cutAfter = i < total ? i : -1;
+        s.skipped = i < total ? -1 : i - total;
+        s.send("PROGRAM");
+        REQUIRE(s.sendList(New, 'B'));
+        // Taken only if nothing of it is wrong or missing.
+        if (s.send("END") == Bytes{0x15}) {
+            ++kept;
+            CHECK_FALSE(s.p.takeCodeplugChanged());
+            CHECK(s.holds(Old, 'A'));
+            CHECK(s.nameOf(Old).empty());
+        } else {
+            CHECK(s.p.takeCodeplugChanged());
+            CHECK(s.holds(New, 'B'));
+            sendOld();
+        }
+    }
+    // Only the last write can be done without, once cut and once left out: it
+    // may hold no more than what follows the last user's callsign.
+    CHECK(kept >= 2 * total - 1 - 2);
+}
+
+TEST_CASE("programming: END after a contact list cut short between its banks keeps the old list")
+{
+    // Two banks of IDs, of 8000 and 50 writes; the number of users; the
+    // records.
+    constexpr std::uint32_t Users = 16'100;
+    constexpr int Ids = 8050;
+    constexpr int Bank = 6250;
+    ListSession s;
+    s.send("PROGRAM");
+    REQUIRE(s.sendList(100, 'A'));
+    REQUIRE(s.send("END") == Bytes{0x06});
+    for (const int cut : {8000, Ids + 1, Ids + 1 + Bank}) {
+        CAPTURE(cut);
+        s.writes = 0;
+        s.cutAfter = cut;
+        s.send("PROGRAM");
+        REQUIRE(s.sendList(Users, 'B'));
+        REQUIRE(s.writes > cut);
+        CHECK(s.send("END") == Bytes{0x15});
+        CHECK(s.holds(100, 'A'));
+        CHECK(s.nameOf(100).empty());
+    }
+}
+
+TEST_CASE("programming: an empty contact list is a whole one")
+{
+    ListSession s;
+    s.send("PROGRAM");
+    REQUIRE(s.sendList(20, 'A'));
+    REQUIRE(s.send("END") == Bytes{0x06});
+    s.send("PROGRAM");
+    REQUIRE(s.sendList(0, 'B'));
+    CHECK(s.send("END") == Bytes{0x06});
+    CHECK(s.nameOf(0).empty());
+}
+
+TEST_CASE("programming: a contact list is whole whatever its last user's texts are")
+{
+    ListSession s;
+    SUBCASE("a zero within the city, and a long text in the callsign's place")
+    {
+        s.lastCity = std::string("A\0Longer than a callsign", 24);
+    }
+    SUBCASE("a city with no end")
+    {
+        s.lastCity = "A city of more letters than are stored";
+    }
+    s.send("PROGRAM");
+    REQUIRE(s.sendList(20, 'A'));
+    CHECK(s.send("END") == Bytes{0x06});
+    CHECK(s.holds(19, 'A'));
+}
+
+TEST_CASE("programming: a write that came only in part is a missing one")
+{
+    ListSession s;
+    constexpr std::uint32_t Table = 0x04800000;
+    const Bytes whole = writeCommand(Table + 16, 0x22);
+    const auto half = [&](std::size_t bytes) {
+        CHECK(s.send(Bytes(whole.begin(), whole.begin() + static_cast<std::ptrdiff_t>(bytes))).empty());
+        s.now += D878Uv2Programming::CommandTimeoutMs;
+    };
+    s.send("PROGRAM");
+    CHECK(s.send(writeCommand(Table, 0x11)) == Bytes{0x06});
+    SUBCASE("passed over")
+    {
+        half(12);
+        CHECK(s.send(writeCommand(Table + 32, 0x33)) == Bytes{0x06});
+        CHECK(s.send("END") == Bytes{0x15});
+        CHECK(s.valueAt(Table) != 0x11);
+    }
+    SUBCASE("nothing after it")
+    {
+        half(12);
+        CHECK(s.send("END") == Bytes{0x15});
+        CHECK(s.valueAt(Table) != 0x11);
+    }
+    SUBCASE("without its whole address")
+    {
+        half(3);
+        CHECK(s.send(writeCommand(Table + 32, 0x33)) == Bytes{0x06});
+        CHECK(s.send("END") == Bytes{0x15});
+        CHECK(s.valueAt(Table) != 0x11);
+    }
+    SUBCASE("sent again")
+    {
+        half(12);
+        CHECK(s.send(whole) == Bytes{0x06});
+        CHECK(s.send("END") == Bytes{0x06});
+        CHECK(s.valueAt(Table) == 0x11);
+        CHECK(s.valueAt(Table + 16) == 0x22);
+    }
+}
+
+TEST_CASE("programming: a refused write elsewhere does not hold back a codeplug's contact ID table")
+{
+    ListSession s;
+    constexpr std::uint32_t Table = 0x04800000;
+    s.send("PROGRAM");
+    CHECK(s.send(writeCommand(Block + 0x1000, 0x5A)) == Bytes{0x06});
+    SUBCASE("below what is written")
+    {
+        CHECK(s.send(writeCommand(Block + 0x100, 0x5B)) == Bytes{0x15});
+    }
+    SUBCASE("outside the codeplug")
+    {
+        CHECK(s.send(writeCommand(0x02FA0000, 0x5B)) == Bytes{0x15});
+    }
+    CHECK(s.send(writeCommand(Table, 0x11)) == Bytes{0x06});
+    CHECK(s.send("END") == Bytes{0x06});
+    CHECK(s.valueAt(Block + 0x1000) == 0x5A);
+    CHECK(s.valueAt(Table) == 0x11);
+}
+
+TEST_CASE("programming: a refused write must be sent again for the contact list to count")
+{
+    ListSession s;
+    s.send("PROGRAM");
+    REQUIRE(s.sendList(50, 'A'));
+    constexpr std::uint32_t Lost = 0x05500000 + 0x4000;
+    const Bytes good = writeCommand(Lost, 0x3C);
+    Bytes bad = good;
+    bad[10] ^= 1;
+    CHECK(s.send(bad) == Bytes{0x15});
+    SUBCASE("sent again")
+    {
+        CHECK(s.send(good) == Bytes{0x06});
+        CHECK(s.send(writeCommand(Lost + 16, 0x3D)) == Bytes{0x06});
+        CHECK(s.send("END") == Bytes{0x06});
+        CHECK(s.nameOf(49) == userName(49, 'A'));
+        s.send("PROGRAM");
+        CHECK(s.read(Lost) == Bytes(16, 0x3C));
+        CHECK(s.read(Lost + 16) == Bytes(16, 0x3D));
+    }
+    SUBCASE("passed over")
+    {
+        CHECK(s.send(writeCommand(Lost + 16, 0x3D)) == Bytes{0x06});
+        CHECK(s.send(good) == Bytes{0x06});
+        CHECK(s.send("END") == Bytes{0x15});
+        CHECK_FALSE(s.p.takeCodeplugChanged());
+        CHECK(s.nameOf(49).empty());
+        // The next session starts clean.
+        s.send("PROGRAM");
+        REQUIRE(s.sendList(50, 'B'));
+        CHECK(s.send("END") == Bytes{0x06});
+        CHECK(s.nameOf(49) == userName(49, 'B'));
+    }
+}
+
+TEST_CASE("programming: END is answered before the contact list takes over, and only then may the radio write")
+{
+    ListSession s;
+    // Called now and then between the flash writes.
+    int during = 0;
+    bool answered = false;
+    bool refused = true;
+    D878Uv2Programming *running = nullptr;
+    const auto pause = [&] {
+        if (answered) {
+            ++during;
+            refused = refused && !running->beginLocalWrite();
+        }
+    };
+    D878Uv2CodeplugWriter writer{s.storage, s.codeplug, pause};
+    D878Uv2Programming p{s.codeplug, writer};
+    running = &p;
+    const auto send = [&](const Bytes &in) {
+        p.feed(in, s.now, [&](std::span<const std::uint8_t> b) {
+            if (in == Bytes{'E', 'N', 'D'}) {
+                CHECK(Bytes(b.begin(), b.end()) == Bytes{0x06});
+                CHECK(s.nameOf(0).empty());
+                answered = true;
+            }
+        });
+    };
+    send({'P', 'R', 'O', 'G', 'R', 'A', 'M'});
+    s.radio = &p;
+    REQUIRE(s.sendList(17'000, 'A')); // nine blocks
+    send({'E', 'N', 'D'});
+    CHECK(answered);
+    CHECK(s.nameOf(16'999) == userName(16'999, 'A'));
+    // Two marks a block.
+    CHECK(during >= 3);
+    CHECK(refused);
+    CHECK(p.beginLocalWrite());
+    p.endLocalWrite();
+}
+
+TEST_CASE("programming: a PC that starts over after codeplug blocks waits for the radio's restart")
+{
+    Session s;
+    s.send("PROGRAM");
+    CHECK(s.send(writeCommand(Block + 0x100, 0x5A)) == Bytes{0x06});
+    CHECK(s.send(writeCommand(Block + 0x40000, 0x5A)) == Bytes{0x06});
+    CHECK(s.send("PROGRAM").empty());
+    CHECK_FALSE(s.p.active(s.now));
+    CHECK(s.p.takeCodeplugChanged());
+    s.send("PROGRAM");
+    CHECK(s.read(Block + 0x100) == Bytes(16, 0x5A));
+}
+
+TEST_CASE("programming: a PC that asks again while the first PROGRAM waits gets one answer")
+{
+    Session s;
+    REQUIRE(s.p.beginLocalWrite());
+    std::thread local([&s] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        s.p.endLocalWrite();
+    });
+    CHECK(s.send("PROGRAM") == Bytes{'Q', 'X', 0x06});
+    local.join();
+    // The clock the command came by still finds the session there.
+    CHECK(s.p.active(s.now));
+    s.now += 50;
+    CHECK(s.send("PROGRAM").empty());
+    CHECK(s.p.active(s.now));
+    CHECK(s.send(Bytes{0x02}).size() == 16);
+    // After another command it is a new session.
+    CHECK(s.send("PROGRAM") == Bytes{'Q', 'X', 0x06});
+    // So it is once the answer must have been lost.
+    s.now += 1000;
+    CHECK(s.send("PROGRAM") == Bytes{'Q', 'X', 0x06});
 }
