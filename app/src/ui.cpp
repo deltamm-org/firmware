@@ -373,6 +373,44 @@ void drawStartScreen(Display &d)
     drawText(d, small, (d.width() - versionW) / 2, y + big.height + 6, version, colors::Grey, colors::Black);
 }
 
+// The screen while the PC writes @p what. Its bar, a block going back and
+// forth, shows that the radio is alive: a step each UpdatingStepMs. Without
+// @p frame only the bar is drawn.
+constexpr os::Ticks UpdatingStepMs = 100;
+
+void drawUpdating(Display &d, services::PcWrite what, os::Ticks step, bool frame)
+{
+    const Font &big = fonts::Spleen8x16;
+    const Font &small = fonts::Spleen6x12;
+    constexpr int Gap = 10;
+    constexpr int BarW = 96;
+    constexpr int BarH = 6;
+    constexpr int BlockW = 24;
+    constexpr int StepW = 4;
+    const int textH = big.height + Gap + 2 * small.height;
+    const int top = (d.height() - textH - Gap - BarH) / 2;
+    if (frame) {
+        fillArea(d, 0, 0, d.width(), d.height(), palette::Ground);
+        int y = top;
+        const auto line = [&](const Font &font, std::string_view text) {
+            drawText(d, font, (d.width() - textWidth(font, text)) / 2, y, text, palette::Text, palette::Ground);
+            y += font.height;
+        };
+        line(big, what == services::PcWrite::Codeplug ? "Updating codeplug" : "Updating contacts");
+        y += Gap;
+        line(small, "Keep the radio on");
+        line(small, "until it restarts.");
+    }
+    constexpr int Steps = (BarW - BlockW) / StepW;
+    const int turn = static_cast<int>(step % (2 * Steps));
+    const int at = StepW * (turn <= Steps ? turn : 2 * Steps - turn);
+    const int x = (d.width() - BarW) / 2;
+    const int y = top + textH + Gap;
+    fillArea(d, x, y, at, BarH, palette::Rule);
+    fillArea(d, x + at, y, BlockW, BarH, palette::Text);
+    fillArea(d, x + at + BlockW, y, BarW - BlockW - at, BarH, palette::Rule);
+}
+
 // Colour bars, a white frame, corner marks and sample text in each font,
 // so position, orientation, colour order and glyphs can be checked by eye.
 void drawTestPattern(Display &d)
@@ -410,6 +448,7 @@ enum class View : std::uint8_t
     Gps,        // the GPS receiver's state and fix, from the menu
     Log,
     KeyTest,
+    Updating, // the PC writes to the radio
     Message,
 };
 
@@ -937,6 +976,7 @@ void uiMain(void *)
     }
 
     View view = View::Start;
+    services::PcWrite pcWrite = services::PcWrite::None;
     const os::Ticks startUntil = os::nowMs() + StartScreenMs;
     bool startingShown = false;
     os::Ticks lastSecond = 0;
@@ -1261,6 +1301,8 @@ void uiMain(void *)
             showLog(d);
         } else if (HasKeyTest && view == View::KeyTest) {
             keyTest.draw(d);
+        } else if (view == View::Updating) {
+            drawUpdating(d, pcWrite, os::nowMs() / UpdatingStepMs, true);
         }
     };
     // The whole screen is out of date; a full redraw covers any notice, so
@@ -1774,6 +1816,24 @@ void uiMain(void *)
         }
     };
 
+    // The screen for a write from the PC goes over any other but the start
+    // screen, and keeps the light on.
+    os::Ticks lastUpdatingStep = 0;
+    auto followUpdate = [&] {
+        if (pcWrite != services::PcWrite::None && view != View::Start) {
+            useLight(d);
+            if (view != View::Updating) {
+                if (view == View::Menu && menuNav.choosing()) {
+                    // As Exit does: a value only being tried is not kept.
+                    menuStep(menuNav.press(Key::Exit));
+                }
+                entryLength = 0;
+                show(View::Updating);
+            }
+        } else if (pcWrite == services::PcWrite::None && view == View::Updating) {
+            show(channels != nullptr ? View::Standby : View::Log);
+        }
+    };
     auto showSwitchingOff = [&] {
         pacer.takeDrawing();
         view = View::Message;
@@ -1863,6 +1923,9 @@ void uiMain(void *)
                            [&](const KeyEvent &e) {
                                using Type = KeyDebouncer::EventType;
                                useLight(d);
+                               if (pcWrite != services::PcWrite::None && !(e.key == Key::Ptt && e.type == Type::Release)) {
+                                   return;
+                               }
                                // Until the radio's chips are up, at start-up or while one
                                // restarts, every key is refused: nothing may reach them
                                // half set up. A PTT release still goes through.
@@ -2081,6 +2144,9 @@ void uiMain(void *)
                                const std::int32_t moved = c.clicks - lastClicks;
                                lastClicks = c.clicks;
                                useLight(d);
+                               if (pcWrite != services::PcWrite::None) {
+                                   return;
+                               }
                                if (!hardwareUp()) {
                                    refuseNotReady(true);
                                    return;
@@ -2142,7 +2208,7 @@ void uiMain(void *)
                                const bool iconChanged = b.level != before.level || b.low != before.low ||
                                    (b.millivolts > 0) != (before.millivolts > 0);
                                if (iconChanged && view != View::Start && view != View::TestPattern &&
-                                   view != View::Message) {
+                                   view != View::Updating && view != View::Message) {
                                    drawBattery(d);
                                }
                            },
@@ -2165,6 +2231,12 @@ void uiMain(void *)
                                        !noticeShown) {
                                        drawMenu();
                                    }
+                               }
+                           },
+                           [&](const PcWriting &w) {
+                               pcWrite = w.what;
+                               if (view == View::Updating) {
+                                   redrawView();
                                }
                            },
                            [&](const SwitchingOff &) { showSwitchingOff(); },
@@ -2199,6 +2271,7 @@ void uiMain(void *)
             }
             useChannel();
         }
+        followUpdate();
         if (pacer.channelDue(os::nowMs(), !got)) {
             sendChannel();
         }
@@ -2234,6 +2307,13 @@ void uiMain(void *)
             } else if (heard.active && second != lastSecond && !wholePending()) {
                 lastSecond = second;
                 standby.drawCallTime(d, callInfo());
+            }
+        }
+        if (view == View::Updating && !noticeShown && !wholePending()) {
+            const os::Ticks step = os::nowMs() / UpdatingStepMs;
+            if (step != lastUpdatingStep) {
+                lastUpdatingStep = step;
+                drawUpdating(d, pcWrite, step, false);
             }
         }
         if (view == View::RoamStatus && !noticeShown) {

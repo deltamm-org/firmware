@@ -9,6 +9,7 @@
 #include "dmm/services/input.h"
 #include "dmm/services/key_lock.h"
 #include "dmm/services/nmea.h"
+#include "dmm/services/programming.h"
 
 #include <cstdint>
 #include <variant>
@@ -160,6 +161,13 @@ struct Notice
 struct SwitchingOff
 {
 };
+/// What the PC is writing to the radio. Meanwhile a screen with a moving bar
+/// says to keep the radio on, the light stays on, and keys and the knob do
+/// nothing.
+struct PcWriting
+{
+    services::PcWrite what;
+};
 /// The GPS receiver's state and latest fix.
 struct Gps
 {
@@ -171,7 +179,7 @@ struct Gps
 };
 
 using Message = std::variant<Backlight, BacklightTime, ShowTestPattern, ShowLog, ShowKeyTest, ToggleView, PanelPower, Keys, KeyEvent, EncoderClicks,
-    EncoderRaw, Volume, Battery, SwitchingOff, Transmitting, Receiving, DmrCall, Roaming, ShowStandby, SetKeyLock, BatterySave, SetAutoRoaming, MicrophoneGain, KeyLockSettings, KeyLockReport, SelectChannel, SettingsReport, Notice, Gps>;
+    EncoderRaw, Volume, Battery, SwitchingOff, Transmitting, Receiving, DmrCall, Roaming, ShowStandby, SetKeyLock, BatterySave, SetAutoRoaming, MicrophoneGain, KeyLockSettings, KeyLockReport, SelectChannel, SettingsReport, Notice, PcWriting, Gps>;
 
 /// Starts the ui task, which owns @p display.
 /// @p input (may be nullptr) gives the key labels; @p settingsStore (may

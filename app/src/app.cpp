@@ -662,6 +662,7 @@ void linkMain(void *)
     Console console;
     static services::DataLink dataLink(platform->storage, Version);
     os::Ticks wake = os::nowMs();
+    services::PcWrite shown = services::PcWrite::None; // what the ui was told of
     while (!os::stopRequested()) {
         console.poll();
         if (platform->dataChannel != nullptr) {
@@ -675,6 +676,10 @@ void linkMain(void *)
             log::info("programming") << "codeplug written from the PC: restarting";
             flushLog();
             platform->system.restart();
+        }
+        const services::PcWrite writing = programming ? platform->programming->writing() : services::PcWrite::None;
+        if (writing != shown && ui::post(ui::PcWriting{writing})) {
+            shown = writing;
         }
         // In program mode the PC waits for each answer before it goes on: its
         // next bytes wake the task. Now and then it sleeps in any case, so the
