@@ -444,6 +444,56 @@ bool D878Uv2Codeplug::contactName(std::uint32_t id, bool group, std::span<char, 
     return false;
 }
 
+namespace {
+
+// The part of a user's record that is read: up to the callsign's zero.
+using UserRecord = std::array<std::uint8_t, UserHeaderBytes + UserNameStored + 1 + UserCityStored + 1 + UserCallsignLength + 1>;
+
+// Reads the record at place @p at, which may run over into the next bank,
+// with @p read(address, data).
+template <class Read>
+bool readUserRecord(std::uint32_t at, UserRecord &r, Read read)
+{
+    for (std::size_t done = 0; done < r.size();) {
+        const std::uint32_t inBank = UserRecordBank - at % UserRecordBank;
+        const std::size_t n = std::min<std::size_t>(r.size() - done, inBank);
+        if (!read(UserRecords + (at / UserRecordBank) * UserBankStride + at % UserRecordBank, std::span(r).subspan(done, n))) {
+            return false;
+        }
+        done += n;
+        at += static_cast<std::uint32_t>(n);
+    }
+    return true;
+}
+
+// A record's texts one after another: each up to the most letters stored,
+// then its zero if it has one.
+class UserTexts
+{
+public:
+    explicit UserTexts(const UserRecord &r)
+        : m_r(r)
+    {
+    }
+
+    std::span<const std::uint8_t> next(std::size_t stored)
+    {
+        const std::size_t start = m_at;
+        while (m_at - start < stored && m_r[m_at] != 0) {
+            ++m_at;
+        }
+        const auto text = std::span(m_r).subspan(start, m_at - start);
+        m_at += m_r[m_at] == 0 ? 1 : 0;
+        return text;
+    }
+
+private:
+    const UserRecord &m_r;
+    std::size_t m_at = UserHeaderBytes;
+};
+
+} // namespace
+
 bool D878Uv2Codeplug::dmrUser(std::uint32_t id, DmrUser &user)
 {
     std::uint8_t c[4];
@@ -473,31 +523,15 @@ bool D878Uv2Codeplug::dmrUser(std::uint32_t id, DmrUser &user)
     if (low >= count || !readable(read(entryAt(low), e)) || (le32(e) >> 1) != key) {
         return false;
     }
-    // The record, which may run over into the next bank.
-    std::uint8_t r[UserHeaderBytes + UserNameLength + 1 + UserCityLength + 1 + UserCallsignLength + 1];
-    std::uint32_t at = le32(&e[4]);
-    for (std::size_t done = 0; done < sizeof r;) {
-        const std::uint32_t inBank = UserRecordBank - at % UserRecordBank;
-        const std::size_t n = std::min<std::size_t>(sizeof r - done, inBank);
-        if (!readable(read(UserRecords + (at / UserRecordBank) * UserBankStride + at % UserRecordBank, std::span(r + done, n)))) {
-            return false;
-        }
-        done += n;
-        at += static_cast<std::uint32_t>(n);
+    UserRecord r;
+    if (!readUserRecord(le32(&e[4]), r, [this](std::uint32_t address, std::span<std::uint8_t> data) { return readable(read(address, data)); })) {
+        return false;
     }
-    // Name, city, callsign: each up to its length and zero-terminated.
-    std::size_t i = UserHeaderBytes;
-    const auto take = [&r, &i](std::span<char> out, std::size_t most) {
-        const std::size_t start = i;
-        while (i < sizeof r && r[i] != 0) {
-            ++i;
-        }
-        latin1Name(std::span<const std::uint8_t>(r + start, std::min(i - start, most)), out);
-        i = std::min(i + 1, sizeof r); // past the zero, never past the record
-    };
-    take(user.name, UserNameLength);
-    take({}, UserCityLength); // the city is not used
-    take(user.callsign, UserCallsignLength);
+    UserTexts texts(r);
+    const auto name = texts.next(UserNameStored);
+    texts.next(UserCityStored); // not used
+    latin1Name(name.first(std::min<std::size_t>(name.size(), UserNameLength)), user.name);
+    latin1Name(texts.next(UserCallsignLength), user.callsign);
     return user.name[0] != '\0' || user.callsign[0] != '\0';
 }
 
