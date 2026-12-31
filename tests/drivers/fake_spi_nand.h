@@ -35,6 +35,11 @@ public:
     /// Pages whose program, and blocks (first page) whose erase, fail.
     std::map<std::uint32_t, bool> failPrograms;
     std::map<std::uint32_t, bool> failErases;
+    /// Blocks (first page) whose next erases fail, and how many.
+    std::map<std::uint32_t, int> failNextErases;
+    /// Erases and programs until the power goes, after which none has any
+    /// effect; negative: it stays on.
+    int operationsLeft = -1;
     /// Times each page was programmed since its block's last erase.
     std::map<std::uint32_t, int> programs;
     int erases = 0;
@@ -79,7 +84,7 @@ public:
         } else if (m_command.size() == 4 && m_command[0] == 0x10) {
             const auto page = static_cast<std::uint32_t>(m_command[1] << 16 | m_command[2] << 8 | m_command[3]);
             m_failed = !m_writeEnabled || blockLock != 0 || failPrograms.count(page) != 0;
-            if (!m_failed) {
+            if (!m_failed && powered()) {
                 for (std::uint32_t i = 0; i < 2048; ++i) {
                     if (m_cache[i] != 0xFF) {
                         const auto it = memory.find(page * 2048 + i);
@@ -95,7 +100,11 @@ public:
             const auto page = static_cast<std::uint32_t>(m_command[1] << 16 | m_command[2] << 8 | m_command[3]);
             const std::uint32_t first = page - page % 64;
             m_failed = !m_writeEnabled || blockLock != 0 || failErases.count(first) != 0;
-            if (!m_failed) {
+            if (auto f = failNextErases.find(first); f != failNextErases.end() && f->second > 0) {
+                --f->second;
+                m_failed = true;
+            }
+            if (!m_failed && powered()) {
                 memory.erase(memory.lower_bound(first * 2048), memory.lower_bound((first + 64) * 2048));
                 for (std::uint32_t p = first; p < first + 64; ++p) {
                     programs.erase(p);
@@ -134,6 +143,15 @@ public:
     }
 
 private:
+    bool powered()
+    {
+        if (operationsLeft > 0) {
+            --operationsLeft;
+            return true;
+        }
+        return operationsLeft < 0;
+    }
+
     std::uint8_t next(bool dual)
     {
         if (m_command.size() == 2 && m_command[0] == 0x9F) {

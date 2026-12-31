@@ -3,6 +3,8 @@
 
 #include "dmm/services/d878uv2_programming.h"
 
+#include "dmm/services/log.h"
+
 #include <string_view>
 
 namespace dmm::services {
@@ -27,12 +29,21 @@ std::uint32_t bigEndian(const std::uint8_t *p)
         static_cast<std::uint32_t>(p[2]) << 8 | p[3];
 }
 
+// Apart, so that a line's buffer takes no stack while the flash is written.
+[[gnu::noinline]] void report(log::Level level, std::string_view text)
+{
+    log::Line(level, "programming") << "contact list " << text;
+}
+
 } // namespace
 
 bool D878Uv2Programming::active(os::Ticks now)
 {
     if (m_program && now - m_lastAt >= IdleMs) {
         // The PC went away: what was not completed is dropped.
+        if (m_writer.waiting() != 0) {
+            report(log::Level::Warning, "kept as it was: the PC went away");
+        }
         m_changed = m_changed || m_writer.wrote();
         m_writer.abandon();
         leave();
@@ -56,10 +67,50 @@ void D878Uv2Programming::leave()
     m_have = 0;
 }
 
+void D878Uv2Programming::startSession(os::Ticks now, Writer write)
+{
+    // Each session starts with a clean writer: a failure in an earlier one
+    // does not refuse this one's writes.
+    m_writer.abandon();
+    m_missing.reset();
+    m_incomplete = false;
+    m_have = 0;
+    m_startedAt = now;
+    m_fresh = true;
+    constexpr std::uint8_t Answer[] = {'Q', 'X', Ack};
+    write(Answer);
+}
+
+void D878Uv2Programming::endSession(Writer write)
+{
+    m_changed = m_changed || m_writer.wrote();
+    const bool finished = m_writer.finish();
+    const bool list = m_writer.waiting() != 0;
+    const bool whole = !list || (finished && !m_incomplete && !m_missing && m_writer.wholeDirectory());
+    const bool ok = finished && whole;
+    // Answered before the blocks take over: with a large list that can take
+    // longer than the PC waits.
+    write(std::span(ok ? &Ack : &Refused, 1));
+    if (list) {
+        if (!ok) {
+            report(log::Level::Warning, finished ? "kept as it was: not all of it came" : "kept as it was: a write failed");
+        } else if (m_writer.commit()) {
+            report(log::Level::Info, "updated");
+        } else {
+            report(log::Level::Warning, "updated in part, write it again");
+        }
+        m_changed = m_changed || ok;
+    }
+    // A failed session leaves the writer clean for the radio's own settings
+    // save.
+    m_writer.abandon();
+    leave();
+}
+
 void D878Uv2Programming::feed(std::span<const std::uint8_t> bytes, os::Ticks now, Writer write)
 {
     if (m_have != 0 && now - m_lastAt >= CommandTimeoutMs) {
-        m_have = 0;
+        dropHalfCommand();
     }
     for (const std::uint8_t b : bytes) {
         if (!active(now)) {
@@ -71,7 +122,8 @@ void D878Uv2Programming::feed(std::span<const std::uint8_t> bytes, os::Ticks now
                 // own is let finish; beginLocalWrite() checks in the other
                 // order, so the two never write at once.
                 m_program.store(true);
-                for (os::Ticks waited = 0; m_localWrite.load() && waited < LocalWriteWaitMs; waited += 5) {
+                os::Ticks waited = 0;
+                for (; m_localWrite.load() && waited < LocalWriteWaitMs; waited += 5) {
                     os::sleepMs(5);
                 }
                 if (m_localWrite.load()) {
@@ -79,13 +131,8 @@ void D878Uv2Programming::feed(std::span<const std::uint8_t> bytes, os::Ticks now
                     m_program.store(false);
                     continue;
                 }
-                // Each session starts with a clean writer: a failure in an
-                // earlier one does not refuse this one's writes.
-                m_writer.abandon();
-                m_have = 0;
                 m_lastAt = now;
-                constexpr std::uint8_t Answer[] = {'Q', 'X', Ack};
-                write(Answer);
+                startSession(now + waited, write);
             }
             continue;
         }
@@ -95,10 +142,44 @@ void D878Uv2Programming::feed(std::span<const std::uint8_t> bytes, os::Ticks now
     }
 }
 
+// A write of which only a part came is missing, like one that was refused.
+void D878Uv2Programming::dropHalfCommand()
+{
+    if (m_program && m_command[0] == 'W') {
+        if (m_have < 5) {
+            m_incomplete = true;
+        } else if (const std::uint32_t address = bigEndian(&m_command[1]); D878Uv2CodeplugWriter::replaces(address)) {
+            m_incomplete = m_incomplete || (m_missing && *m_missing != address);
+            m_missing = address;
+        }
+    }
+    m_have = 0;
+}
+
+// Takes a complete write command: 'W', address, length 16, data, sum, 06.
+bool D878Uv2Programming::takeWrite()
+{
+    std::uint8_t sum = 0;
+    for (std::size_t i = 1; i < 22; ++i) {
+        sum = static_cast<std::uint8_t>(sum + m_command[i]);
+    }
+    const std::uint32_t address = bigEndian(&m_command[1]);
+    const bool sound = m_command[5] == 16 && m_command[22] == sum && m_command[23] == Ack;
+    const bool ok = sound && m_writer.write(address, std::span<const std::uint8_t>(&m_command[6], 16));
+    m_incomplete = m_incomplete || (m_missing && *m_missing != address);
+    m_missing.reset();
+    // A garbled one may have been for any address.
+    if (!ok && (!sound || D878Uv2CodeplugWriter::replaces(address))) {
+        m_missing = address;
+    }
+    return ok;
+}
+
 // Acts on the command collected so far, once it is complete.
 void D878Uv2Programming::command(Writer write)
 {
     const std::uint8_t first = m_command[0];
+    m_fresh = m_fresh && first == static_cast<std::uint8_t>(Enter[0]);
     if (first == Identify) {
         m_have = 0;
         write(Identity);
@@ -131,26 +212,34 @@ void D878Uv2Programming::command(Writer write)
             return;
         }
         m_have = 0;
-        // 'W', address, length 16, data, sum, 06.
-        std::uint8_t sum = 0;
-        for (std::size_t i = 1; i < 22; ++i) {
-            sum = static_cast<std::uint8_t>(sum + m_command[i]);
+        write(std::span(takeWrite() ? &Ack : &Refused, 1));
+    } else if (first == static_cast<std::uint8_t>(Enter[0])) {
+        // A PC that starts over, as after a lost connection.
+        if (m_command[m_have - 1] != static_cast<std::uint8_t>(Enter[m_have - 1])) {
+            m_have = 0;
+        } else if (m_have == Enter.size()) {
+            m_have = 0;
+            // Signed: a session that waited to start did so after its command
+            // came.
+            if (m_fresh && static_cast<std::int32_t>(m_lastAt - m_startedAt) < static_cast<std::int32_t>(RepeatMs)) {
+                return;
+            }
+            if (m_writer.waiting() != 0) {
+                report(log::Level::Warning, "kept as it was: the PC started over");
+            }
+            if (m_writer.wrote()) {
+                m_changed = true;
+                m_writer.abandon();
+                leave();
+                return;
+            }
+            startSession(m_lastAt, write);
         }
-        const bool ok = m_command[5] == 16 && m_command[22] == sum && m_command[23] == Ack &&
-            m_writer.write(bigEndian(&m_command[1]), std::span<const std::uint8_t>(&m_command[6], 16));
-        write(std::span(ok ? &Ack : &Refused, 1));
     } else if (first == static_cast<std::uint8_t>(Leave[0])) {
         if (m_command[m_have - 1] != static_cast<std::uint8_t>(Leave[m_have - 1])) {
             m_have = 0;
         } else if (m_have == Leave.size()) {
-            const bool wrote = m_writer.wrote();
-            const bool ok = m_writer.finish();
-            // A failed session leaves the writer clean for the radio's own
-            // settings save.
-            m_writer.abandon();
-            m_changed = m_changed || wrote;
-            leave();
-            write(std::span(ok ? &Ack : &Refused, 1));
+            endSession(write);
         }
     } else {
         // Not a command: skipped.

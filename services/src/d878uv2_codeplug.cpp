@@ -244,6 +244,27 @@ CodeplugSettings decodeSettings(std::span<const std::uint8_t> b)
     return s;
 }
 
+namespace {
+
+// The copy markers in a block's last 8 bytes: superseded in the first
+// four, valid in the last four.
+constexpr std::uint8_t ValidMark[4] = {0x55, 0x55, 0xAA, 0xAA};
+constexpr std::uint8_t SupersededMark[4] = {0xAA, 0xAA, 0x55, 0x55};
+
+// Whether the block copy at @p copy is marked valid and not superseded;
+// nothing if it could not be read.
+std::optional<bool> markedValid(Storage &storage, std::uint32_t copy)
+{
+    std::uint8_t m[8];
+    if (!readable(storage.read(copy + MarkerOffset, m))) {
+        return std::nullopt;
+    }
+    return std::equal(std::begin(ValidMark), std::end(ValidMark), &m[4]) &&
+        !std::equal(std::begin(SupersededMark), std::end(SupersededMark), &m[0]);
+}
+
+} // namespace
+
 bool D878Uv2Codeplug::copyValid(std::uint32_t block, bool &valid)
 {
     for (std::size_t i = 0; i < m_cachedCount; ++i) {
@@ -252,13 +273,11 @@ bool D878Uv2Codeplug::copyValid(std::uint32_t block, bool &valid)
             return true;
         }
     }
-    std::uint8_t m[8];
-    if (!readable(m_storage.read(block + MarkerOffset, m))) {
+    const auto marked = markedValid(m_storage, block);
+    if (!marked) {
         return false;
     }
-    const bool marked = m[4] == 0x55 && m[5] == 0x55 && m[6] == 0xAA && m[7] == 0xAA;
-    const bool superseded = m[0] == 0xAA && m[1] == 0xAA && m[2] == 0x55 && m[3] == 0x55;
-    valid = marked && !superseded;
+    valid = *marked;
     const std::size_t slot = m_cachedCount < Cached ? m_cachedCount++ : block / BlockBytes % Cached;
     m_cachedBlock[slot] = block;
     m_cachedValid[slot] = valid;
@@ -483,13 +502,20 @@ public:
             ++m_at;
         }
         const auto text = std::span(m_r).subspan(start, m_at - start);
-        m_at += m_r[m_at] == 0 ? 1 : 0;
+        m_behind = m_r[m_at];
+        m_at += m_behind == 0 ? 1 : 0;
         return text;
     }
+
+    // The byte behind the last text.
+    std::uint8_t behind() const { return m_behind; }
+    // Where the next one starts in the record.
+    std::size_t at() const { return m_at; }
 
 private:
     const UserRecord &m_r;
     std::size_t m_at = UserHeaderBytes;
+    std::uint8_t m_behind = 0;
 };
 
 } // namespace
@@ -733,27 +759,66 @@ bool D878Uv2Codeplug::roamingZoneName(std::uint8_t zone, std::span<char, ZoneNam
 
 namespace {
 
-// The copy markers in a block's last 8 bytes: superseded in the first
-// four, valid in the last four.
-constexpr std::uint8_t ValidMark[4] = {0x55, 0x55, 0xAA, 0xAA};
-constexpr std::uint8_t SupersededMark[4] = {0xAA, 0xAA, 0x55, 0x55};
+// Tries at an erase the chip reports as failed.
+constexpr int EraseTries = 3;
 
 } // namespace
 
-bool D878Uv2CodeplugWriter::startBlock(std::uint32_t block)
+bool D878Uv2CodeplugWriter::erase(std::uint32_t copy)
 {
-    bool firstValid = false;
-    if (!m_codeplug.copyValid(block, firstValid)) {
+    StorageResult r = StorageResult::Failed;
+    for (int i = 0; i < EraseTries && r == StorageResult::Failed; ++i) {
+        r = m_storage.eraseBlock(copy);
+    }
+    return r == StorageResult::Ok;
+}
+
+// Opens @p block, whose first data goes to @p page.
+bool D878Uv2CodeplugWriter::startBlock(std::uint32_t block, std::uint32_t page)
+{
+    if (!findCopies(block, m_source, m_target)) {
         return false;
     }
     m_block = block;
-    m_source = firstValid ? block : block + BlockBytes;
-    m_target = firstValid ? block + BlockBytes : block;
-    if (m_storage.eraseBlock(m_target) != StorageResult::Ok) {
+    m_replacing = block >= FirstReplaced;
+    if (!erase(m_target)) {
         return false;
     }
     m_open = true;
-    return loadPage(0);
+    if (!m_replacing) {
+        m_mergedEnd = block + PairBytes;
+        return loadPage(0);
+    }
+    const std::uint32_t pair = pairOf(block);
+    m_sent[pair] = 1;
+    m_blockBytes = 0;
+    if (pair < m_lastRecord.size()) {
+        m_lastRecord[pair] = 0;
+    }
+    m_page = page;
+    m_buffer.fill(0xFF);
+    return true;
+}
+
+// Moves the buffer on to page @p page of the open block.
+bool D878Uv2CodeplugWriter::turnTo(std::uint32_t page)
+{
+    if (m_replacing) {
+        if (page != m_page) {
+            if (!programPage()) {
+                return false;
+            }
+            m_page = page;
+            m_buffer.fill(0xFF);
+        }
+        return true;
+    }
+    while (page > m_page) {
+        if (!programPage() || !loadPage(m_page + 1)) {
+            return false;
+        }
+    }
+    return true;
 }
 
 // The buffer starts as page @p page of the valid copy.
@@ -765,7 +830,7 @@ bool D878Uv2CodeplugWriter::loadPage(std::uint32_t page)
 
 bool D878Uv2CodeplugWriter::programPage()
 {
-    if (m_page == Pages - 1) {
+    if (m_page == Pages - 1 && !m_replacing) {
         // The last page carries the markers: this copy valid, not
         // superseded.
         for (std::size_t i = 0; i < 4; ++i) {
@@ -776,11 +841,36 @@ bool D878Uv2CodeplugWriter::programPage()
     if (m_storage.program(m_target + m_page * PageBytes, m_buffer) != StorageResult::Ok) {
         return false;
     }
+    if (m_replacing) {
+        noteRecords();
+    }
+    countProgram();
+    return true;
+}
+
+// Looks for the last record's place in a page of user IDs.
+void D878Uv2CodeplugWriter::noteRecords()
+{
+    constexpr std::uint32_t Erased = 0xFFFFFFFF;
+    static_assert(FirstReplaced == UserIds && PairBytes == UserBankStride);
+    const std::uint32_t bank = pairOf(m_block);
+    if (bank >= m_lastRecord.size()) {
+        return;
+    }
+    for (std::size_t i = 0; i < PageBytes; i += ContactIdBytes) {
+        const std::uint32_t place = le32(&m_buffer[i + 4]);
+        if (place != Erased) {
+            m_lastRecord[bank] = std::max(m_lastRecord[bank], place);
+        }
+    }
+}
+
+void D878Uv2CodeplugWriter::countProgram()
+{
     if (++m_sincePause >= PagesPerPause) {
         m_sincePause = 0;
         m_pause();
     }
-    return true;
 }
 
 void D878Uv2CodeplugWriter::sleepOneTick()
@@ -791,6 +881,11 @@ void D878Uv2CodeplugWriter::sleepOneTick()
 bool D878Uv2CodeplugWriter::finishBlock()
 {
     m_open = false;
+    if (m_replacing) {
+        const std::uint32_t half = std::clamp<std::uint32_t>(m_blockBytes / 2, 1, 0xFFFF);
+        m_sent[pairOf(m_block)] = static_cast<std::uint16_t>(half);
+        return programPage();
+    }
     // The rest of the block from the valid copy, then the old copy marked.
     for (;;) {
         if (!programPage()) {
@@ -803,7 +898,7 @@ bool D878Uv2CodeplugWriter::finishBlock()
             return false;
         }
     }
-    const bool superseded = m_storage.program(m_source + BlockBytes - 8, SupersededMark) == StorageResult::Ok;
+    const bool superseded = m_storage.program(m_source + MarkerOffset, SupersededMark) == StorageResult::Ok;
     m_codeplug.forget(m_block);
     return superseded;
 }
@@ -811,20 +906,24 @@ bool D878Uv2CodeplugWriter::finishBlock()
 bool D878Uv2CodeplugWriter::allowed(std::uint32_t address, std::size_t size) const
 {
     // Codeplugs use the first block of each pair, below its last 8 bytes,
-    // which hold the markers; in rising order.
+    // which hold the markers.
     const std::uint32_t block = address - address % BlockBytes;
     const std::uint32_t offset = address % BlockBytes;
-    bool inCodeplug = false;
-    for (const Range &r : Ranges) {
-        inCodeplug = inCodeplug || (address >= r.first && address < r.end);
-    }
-    if (size == 0 || !inCodeplug || (block / BlockBytes) % 2 != 0 || offset + size > BlockBytes - 8) {
+    const bool inRange = (address >= Merged.first && address < Merged.end) || replaces(address);
+    if (size == 0 || !inRange || (block / BlockBytes) % 2 != 0 || offset + size > MarkerOffset) {
         return false;
     }
-    if (m_open && (block < m_block || (block == m_block && offset / PageBytes < m_page))) {
-        return false;
+    if (block >= FirstReplaced) {
+        return true;
     }
-    return true;
+    // Blocks done, and pages before the one in the buffer, are on the flash
+    // already.
+    return m_open && block == m_block ? offset / PageBytes >= m_page : block >= m_mergedEnd;
+}
+
+bool D878Uv2CodeplugWriter::replaces(std::uint32_t address)
+{
+    return std::any_of(std::begin(Replaced), std::end(Replaced), [address](const Range &r) { return address >= r.first && address < r.end; });
 }
 
 bool D878Uv2CodeplugWriter::write(std::uint32_t address, std::span<const std::uint8_t> data)
@@ -832,34 +931,23 @@ bool D878Uv2CodeplugWriter::write(std::uint32_t address, std::span<const std::ui
     if (m_failed || !allowed(address, data.size())) {
         return false;
     }
+    const std::uint32_t block = address - address % BlockBytes;
+    std::uint32_t offset = address % BlockBytes;
+    if ((m_open && block != m_block && !finishBlock()) || (!m_open && !startBlock(block, offset / PageBytes))) {
+        m_failed = true;
+        return false;
+    }
     while (!data.empty()) {
-        const std::uint32_t block = address - address % BlockBytes;
-        const std::uint32_t offset = address % BlockBytes;
-        if (m_open && block != m_block && !finishBlock()) {
+        if (!turnTo(offset / PageBytes)) {
             m_failed = true;
             return false;
-        }
-        if (!m_open && !startBlock(block)) {
-            m_failed = true;
-            return false;
-        }
-        const std::uint32_t page = offset / PageBytes;
-        while (page > m_page) {
-            if (!programPage() || !loadPage(m_page + 1)) {
-                m_failed = true;
-                return false;
-            }
         }
         const std::uint32_t column = offset % PageBytes;
-        std::size_t n = PageBytes - column;
-        if (n > data.size()) {
-            n = data.size();
-        }
-        for (std::size_t i = 0; i < n; ++i) {
-            m_buffer[column + i] = data[i];
-        }
-        m_wrote = true;
-        address += static_cast<std::uint32_t>(n);
+        const std::size_t n = std::min<std::size_t>(data.size(), PageBytes - column);
+        std::copy_n(data.begin(), n, m_buffer.begin() + column);
+        m_wrote = m_wrote || !m_replacing;
+        m_blockBytes += static_cast<std::uint32_t>(n);
+        offset += static_cast<std::uint32_t>(n);
         data = data.subspan(n);
     }
     return true;
@@ -870,6 +958,113 @@ bool D878Uv2CodeplugWriter::finish()
     const bool ok = !m_failed && (!m_open || finishBlock());
     m_failed = m_failed || !ok;
     m_wrote = false;
+    m_mergedEnd = 0;
+    return ok;
+}
+
+std::size_t D878Uv2CodeplugWriter::waiting() const
+{
+    return static_cast<std::size_t>(m_sent.end() - m_sent.begin() - std::count(m_sent.begin(), m_sent.end(), 0));
+}
+
+bool D878Uv2CodeplugWriter::findCopies(std::uint32_t block, std::uint32_t &valid, std::uint32_t &other)
+{
+    bool firstValid = false;
+    if (!m_codeplug.copyValid(block, firstValid)) {
+        return false;
+    }
+    valid = firstValid ? block : block + BlockBytes;
+    other = firstValid ? block + BlockBytes : block;
+    return true;
+}
+
+bool D878Uv2CodeplugWriter::arrived(std::uint32_t first, std::uint32_t bankBytes, std::uint32_t bytes) const
+{
+    for (std::uint32_t pair = pairOf(first); bytes != 0; ++pair) {
+        const std::uint32_t here = std::min(bytes, bankBytes);
+        if (pair >= ReplacedPairs || m_sent[pair] == 0 || m_sent[pair] < here / 2) {
+            return false;
+        }
+        bytes -= here;
+    }
+    return true;
+}
+
+bool D878Uv2CodeplugWriter::wholeDirectory()
+{
+    const std::size_t contactTable = m_sent[pairOf(ContactIds)] != 0 ? 1 : 0;
+    if (waiting() == contactTable) {
+        return true;
+    }
+    // Reads the waiting blocks; one that does not wait reads as erased.
+    const auto readNew = [this](std::uint32_t address, std::span<std::uint8_t> data) {
+        const std::uint32_t block = address - address % PairBytes;
+        std::uint32_t valid = 0;
+        std::uint32_t other = 0;
+        if (!replaces(address) || m_sent[pairOf(block)] == 0) {
+            std::fill(data.begin(), data.end(), 0xFF);
+            return true;
+        }
+        return findCopies(block, valid, other) && readable(m_storage.read(other + address % PairBytes, data));
+    };
+    std::uint8_t c[4];
+    if (!readNew(UserCount, c)) {
+        return false;
+    }
+    const std::uint32_t users = le32(c);
+    if (users == 0) {
+        return true;
+    }
+    if (users > MaxUsers || !arrived(UserIds, UserIdsPerBank * ContactIdBytes, users * ContactIdBytes)) {
+        return false;
+    }
+    const std::uint32_t banks = (users + UserIdsPerBank - 1) / UserIdsPerBank;
+    const std::uint32_t last = *std::max_element(m_lastRecord.begin(), m_lastRecord.begin() + banks);
+    UserRecord r;
+    if (!readUserRecord(last, r, readNew)) {
+        return false;
+    }
+    UserTexts texts(r);
+    for (const std::uint32_t stored : {UserNameStored, UserCityStored, UserCallsignLength}) {
+        texts.next(stored);
+    }
+    // Texts that are missing read as erased, up to the byte behind them.
+    return texts.behind() != 0xFF && arrived(UserRecords, UserRecordBank, last + static_cast<std::uint32_t>(texts.at()));
+}
+
+// Marks the new copy of @p block valid, then the old one superseded. At
+// every step at least one copy is valid.
+bool D878Uv2CodeplugWriter::takeOver(std::uint32_t block)
+{
+    std::uint32_t source = 0;
+    std::uint32_t target = 0;
+    if (!findCopies(block, source, target)) {
+        return false;
+    }
+    m_storage.program(target + MarkerOffset + 4, ValidMark);
+    countProgram();
+    m_codeplug.forget(block);
+    if (!markedValid(m_storage, target).value_or(false)) {
+        return false;
+    }
+    m_storage.program(source + MarkerOffset, SupersededMark);
+    countProgram();
+    // An old copy that still reads as valid could be taken for the new one.
+    return !markedValid(m_storage, source).value_or(true) || erase(source);
+}
+
+bool D878Uv2CodeplugWriter::commit()
+{
+    if (m_failed || m_open) {
+        return false;
+    }
+    bool ok = true;
+    for (std::uint32_t pair = 0; pair < ReplacedPairs; ++pair) {
+        if (m_sent[pair] != 0) {
+            ok = takeOver(FirstReplaced + pair * PairBytes) && ok;
+        }
+    }
+    dropWaiting();
     return ok;
 }
 

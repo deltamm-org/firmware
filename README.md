@@ -77,8 +77,8 @@ GPS fix corrects it. The home screen shows the local time from the
 codeplug's time zone.
 
 **Programming.** Codeplug tools that speak the radio's own programming
-protocol read and write the codeplug over USB; updating the contact list
-is not supported yet. Tested with QDMR.
+protocol read and write the codeplug over USB, tested with QDMR, and
+update the contact list, up to 500,000 DMR users.
 
 **Platform.** Beeps and backlight. A USB log with a debug console, and
 crash details kept across restarts.
@@ -88,11 +88,10 @@ flashes them.
 
 ## Roadmap
 
-1. Programming over USB: updating the contact list
-2. Dual watch and scan
-3. Calibration tool
-4. APRS, Bluetooth, recording, DTMF and selective calling
-5. Complete DMR: talkgroups and contacts picked on the radio, private
+1. Dual watch and scan
+2. Calibration tool
+3. APRS, Bluetooth, recording, DTMF and selective calling
+4. Complete DMR: talkgroups and contacts picked on the radio, private
    call set-up and replies, call log, talker alias, radio check and the
    other DMR functions, SMS and data
 
@@ -228,7 +227,14 @@ The GPS mark in the status bar, shown while the GPS is on:
 
 The radio codeplug can be updated using the original CPS software or compatible software.
 
-Contact list updating is not yet supported.
+The same software updates the contact list, the directory of DMR users
+that callsigns and names are looked up in. A large list takes many
+minutes. The radio takes it into use only when all of it has arrived, and
+then restarts by itself; a transfer cut short leaves the old list in
+place. Leave the radio on until it has restarted: switched off in the last
+moment, it can be left with a mix of both lists, until the list is written
+again. Avoid transmitting meanwhile: on 2 m it can break the USB
+connection.
 
 ## Log and console
 
