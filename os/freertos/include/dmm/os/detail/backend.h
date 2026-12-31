@@ -39,6 +39,7 @@ void startTask(TaskControl &t, const char *name, unsigned priority, void (*entry
 std::size_t unusedStackWords(TaskControl &t);
 void createQueue(QueueControl &q, std::uint8_t *storage, std::size_t itemSize, std::size_t capacity);
 bool queueSend(QueueControl &q, const void *item, std::uint32_t timeoutMs);
+bool queueSendFromInterrupt(QueueControl &q, const void *item);
 bool queueReceive(QueueControl &q, void *item, std::uint32_t timeoutMs);
 void createMutex(MutexControl &m);
 void mutexLock(MutexControl &m);

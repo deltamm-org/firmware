@@ -41,7 +41,8 @@ Platform *platform = nullptr;
 os::Task<512> linkTask;
 
 constexpr os::Ticks LinkStepMs = 20;
-constexpr os::Ticks ProgrammingStepMs = 1;
+// In program mode, how long the link task goes on without a sleep.
+constexpr os::Ticks ProgrammingTurnMs = 50;
 
 // Sends what is queued, then gives USB time to carry it out, before the
 // console does something that ends this run.
@@ -669,20 +670,27 @@ void linkMain(void *)
         if (platform->logSink.ready()) {
             log::drain(platform->logSink);
         }
-        // In program mode the PC waits for each answer: look often.
         const bool programming = platform->programming != nullptr && platform->programming->active(os::nowMs());
         if (platform->programming != nullptr && platform->programming->takeCodeplugChanged()) {
             log::info("programming") << "codeplug written from the PC: restarting";
             flushLog();
             platform->system.restart();
         }
-        // Fallen behind, the task looks again a tick from now rather than at
-        // once, so the lower-priority tasks get their turn.
-        const os::Ticks step = programming ? ProgrammingStepMs : LinkStepMs;
-        if (os::nowMs() - wake >= step) {
-            wake = os::nowMs() + 1 - step;
+        // In program mode the PC waits for each answer before it goes on: its
+        // next bytes wake the task. Now and then it sleeps in any case, so the
+        // lower-priority tasks get their turn.
+        if (programming && platform->dataChannel != nullptr && os::nowMs() - wake < ProgrammingTurnMs) {
+            if (!platform->dataChannel->waitReadable(LinkStepMs)) {
+                wake = os::nowMs();
+            }
+            continue;
         }
-        os::sleepUntil(wake, step);
+        // Fallen behind, the task looks again a tick from now rather than at
+        // once, for the same reason.
+        if (os::nowMs() - wake >= LinkStepMs) {
+            wake = os::nowMs() + 1 - LinkStepMs;
+        }
+        os::sleepUntil(wake, LinkStepMs);
     }
     log::drain(platform->logSink);
 }

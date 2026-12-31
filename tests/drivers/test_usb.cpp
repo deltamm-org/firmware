@@ -285,6 +285,25 @@ TEST_CASE("serial port: received data is buffered, and held back when the buffer
     CHECK(f.controller.armed.size() == 5);
 }
 
+TEST_CASE("serial port: a notice each time received data can be read")
+{
+    Fixture f;
+    int notices = 0;
+    auto received = [&notices] { ++notices; };
+    f.port.notifyReceived(received);
+    f.enumerate();
+    f.openPort();
+    CHECK(notices == 0);
+    f.controller.outPacket.assign(64, 'z');
+    for (int i = 0; i < 4; ++i) {
+        f.controller.events->onOut(0x02);
+    }
+    CHECK(notices == 4);
+    // Held back: read() takes it in once there is room.
+    f.controller.events->onOut(0x02);
+    CHECK(notices == 4);
+}
+
 TEST_CASE("bus reset closes the port")
 {
     Fixture f;
