@@ -1390,6 +1390,28 @@ void dropStaleReports(os::Ticks ms)
     }
 }
 
+// The carrier where the receiver was just tuned, for something done there.
+// Reports that may come from the frequency left are dropped, the new
+// carrier's own maybe with them, so the transceiver's status tells: read
+// once the receiver has settled, and only several in a row count. The
+// baseband never reports the end of a carrier that was not there, and a
+// call would wait for its timing and be refused.
+void carrierAfterMove()
+{
+    constexpr int Reads = 3;
+    dropStaleReports(StaleMs);
+    while (os::nowMs() - movedAt < SaveSettleMs) {
+        os::sleepMs(5);
+    }
+    for (int i = 1; i < Reads; ++i) {
+        if (!fm->receiving() || !fm->status().carrier) {
+            return;
+        }
+        os::sleepMs(FmPollMs);
+    }
+    carrierOnAir();
+}
+
 // The call being set up is no longer asked for: its PTT went up, the
 // console's timed PTT ran out, or the radio is switching off. Nothing may
 // go on the air for it then; a search ends early.
@@ -1906,8 +1928,7 @@ void backHere()
 {
     carrierHeard = false;
     receive();
-    dropStaleReports(StaleMs);
-    carrierOnAir();
+    carrierAfterMove();
 }
 
 // A call on a roaming channel goes through the repeater in use. With none,
@@ -2569,8 +2590,7 @@ void toMain()
     // the side left are not taken for it.
     lookLogged = true;
     if (fmChannel.digital) {
-        dropStaleReports(StaleMs);
-        carrierOnAir();
+        carrierAfterMove();
     }
 }
 
@@ -2985,8 +3005,7 @@ bool toRoamingSide()
         tuneOther();
         lookLogged = true;
         if (otherTuned && fmChannel.digital) {
-            dropStaleReports(StaleMs);
-            carrierOnAir();
+            carrierAfterMove();
         }
     }
     if (!otherTuned) {
