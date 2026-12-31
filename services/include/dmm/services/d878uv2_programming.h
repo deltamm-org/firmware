@@ -6,6 +6,7 @@
 #include "dmm/lib/fn_ref.h"
 #include "dmm/os/os.h"
 #include "dmm/services/d878uv2_codeplug.h"
+#include "dmm/services/programming.h"
 
 #include <atomic>
 #include <cstddef>
@@ -61,6 +62,16 @@ public:
 
     /// In program mode, where the port carries only this protocol.
     bool active(os::Ticks now);
+
+    /// What the PC is writing. A codeplug may bring its contact ID table
+    /// too: it stays a codeplug.
+    PcWrite writing() const
+    {
+        return !m_program.load()   ? PcWrite::None
+            : m_writer.merging()   ? PcWrite::Codeplug
+            : m_writer.replacing() ? PcWrite::Contacts
+                                   : PcWrite::None;
+    }
 
     /// For a write of the radio's own through the same codeplug writer,
     /// from another task: false while the PC is in program mode. Until

@@ -164,6 +164,12 @@ public:
     /// records up to the callsign of the last.
     bool wholeDirectory();
 
+    /// Data for a replaced block has come and has not taken over.
+    bool replacing() const { return (m_open && m_replacing) || waiting() != 0; }
+
+    /// Data for a merged block has come since the last finish.
+    bool merging() const { return (m_open && !m_replacing) || m_wrote; }
+
     /// Lets the waiting blocks take over, after finish(). False if one did
     /// not: its old copy stays valid. Cut short, some have taken over and
     /// some not.

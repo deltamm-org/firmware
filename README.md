@@ -227,14 +227,18 @@ The GPS mark in the status bar, shown while the GPS is on:
 
 The radio codeplug can be updated using the original CPS software or compatible software.
 
+While it is written, the screen says "Updating codeplug" over a moving bar
+and stays lit, and the keys, PTT and the channel knob do nothing. Keep the
+radio on until it restarts by itself.
+
 The same software updates the contact list, the directory of DMR users
-that callsigns and names are looked up in. A large list takes many
-minutes. The radio takes it into use only when all of it has arrived, and
-then restarts by itself; a transfer cut short leaves the old list in
-place. Leave the radio on until it has restarted: switched off in the last
-moment, it can be left with a mix of both lists, until the list is written
-again. Avoid transmitting meanwhile: on 2 m it can break the USB
-connection.
+that callsigns and names are looked up in; the screen then says "Updating
+contacts". A list of 320,000 users takes about 5 minutes. The radio takes
+the list into use only when all of it has arrived, and then restarts. A
+transfer cut short leaves the old list in place, and within about 10
+seconds the radio goes on as before. Switched off in the last moment
+before the restart, it can be left with a mix of both lists, until the
+list is written again.
 
 ## Log and console
 

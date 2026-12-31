@@ -681,6 +681,72 @@ TEST_CASE("programming: END is answered before the contact list takes over, and 
     p.endLocalWrite();
 }
 
+TEST_CASE("programming: the radio is told what the PC is writing, from the first data on")
+{
+    using dmm::services::PcWrite;
+    ListSession s;
+    CHECK(s.p.writing() == PcWrite::None);
+    s.send("PROGRAM");
+    s.read(0x05500000);
+    CHECK(s.p.writing() == PcWrite::None);
+    SUBCASE("a codeplug, with its contact ID table")
+    {
+        CHECK(s.send(writeCommand(Block + 0x100, 0x5A)) == Bytes{0x06});
+        CHECK(s.p.writing() == PcWrite::Codeplug);
+        CHECK(s.send(writeCommand(Block + 0x40000, 0x5A)) == Bytes{0x06});
+        CHECK(s.p.writing() == PcWrite::Codeplug);
+        CHECK(s.send(writeCommand(0x04800000, 0x11)) == Bytes{0x06});
+        CHECK(s.p.writing() == PcWrite::Codeplug);
+        CHECK(s.send("END") == Bytes{0x06});
+        CHECK(s.p.takeCodeplugChanged());
+    }
+    SUBCASE("a codeplug's first data, then nothing")
+    {
+        CHECK(s.send(writeCommand(Block + 0x100, 0x5A)) == Bytes{0x06});
+        s.now += D878Uv2Programming::IdleMs;
+        CHECK_FALSE(s.p.active(s.now));
+    }
+    SUBCASE("a contact list")
+    {
+        CHECK(s.send(writeCommand(0x04000000, 0x11)) == Bytes{0x06});
+        CHECK(s.p.writing() == PcWrite::Contacts);
+        CHECK(s.send(writeCommand(0x05500000, 0x11)) == Bytes{0x06});
+        CHECK(s.p.writing() == PcWrite::Contacts);
+        SUBCASE("END")
+        {
+            REQUIRE(s.sendList(5, 'A'));
+            CHECK(s.p.writing() == PcWrite::Contacts);
+            CHECK(s.send("END") == Bytes{0x06});
+            CHECK(s.p.takeCodeplugChanged());
+        }
+        SUBCASE("END too early")
+        {
+            CHECK(s.send("END") == Bytes{0x15});
+            CHECK_FALSE(s.p.takeCodeplugChanged());
+        }
+        SUBCASE("the PC goes quiet")
+        {
+            s.now += D878Uv2Programming::IdleMs - 1;
+            CHECK(s.p.active(s.now));
+            CHECK(s.p.writing() == PcWrite::Contacts);
+            s.now += 1;
+            CHECK_FALSE(s.p.active(s.now));
+        }
+        SUBCASE("the PC starts over")
+        {
+            s.send("PROGRAM");
+        }
+        SUBCASE("a codeplug block after it")
+        {
+            CHECK(s.send(writeCommand(Block + 0x100, 0x5A)) == Bytes{0x06});
+            CHECK(s.p.writing() == PcWrite::Codeplug);
+            CHECK(s.send("END") == Bytes{0x15});
+            CHECK(s.p.takeCodeplugChanged());
+        }
+    }
+    CHECK(s.p.writing() == PcWrite::None);
+}
+
 TEST_CASE("programming: a PC that starts over after codeplug blocks waits for the radio's restart")
 {
     Session s;
