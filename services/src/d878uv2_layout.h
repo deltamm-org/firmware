@@ -65,7 +65,8 @@ constexpr unsigned MaxGroupLists = 250;
 // The user directory: the number of users; their IDs sorted as in the
 // contact ID table, the index being the user's place in the records; the
 // records packed one after another across banks: call type, BCD ID, flags,
-// then name, city and callsign, each zero-terminated.
+// then name, city and callsign. Each ends with a zero, which may be missing
+// behind a name of 17 letters or a city of 16.
 constexpr std::uint32_t UserCount = 0x04840000;
 constexpr unsigned MaxUsers = 500'000;
 constexpr std::uint32_t UserIds = 0x04000000;
@@ -77,6 +78,8 @@ constexpr std::uint32_t UserHeaderBytes = 6;
 constexpr std::uint32_t UserNameLength = 16;
 constexpr std::uint32_t UserCityLength = 15;
 constexpr std::uint32_t UserCallsignLength = 8;
+constexpr std::uint32_t UserNameStored = 17;
+constexpr std::uint32_t UserCityStored = 16;
 constexpr std::uint32_t RadioIds = 0x02580000;
 constexpr std::uint32_t RadioIdBytes = 0x20;
 constexpr std::uint32_t RadioIdBitmap = 0x024C1320;

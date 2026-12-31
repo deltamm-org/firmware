@@ -516,6 +516,61 @@ TEST_CASE("users are found in the user directory by radio ID, also across a bank
     CHECK_FALSE(cp.dmrUser(1234567, user));
 }
 
+TEST_CASE("a user's callsign is found behind a long name or city, with or without its zero")
+{
+    FakeSpiNand chip;
+    for (const std::uint32_t block : {0x04000000u, 0x04840000u, 0x05500000u}) {
+        chip.put(block + 0x1FFF8, {0xFF, 0xFF, 0xFF, 0xFF, 0x55, 0x55, 0xAA, 0xAA});
+    }
+    using namespace std::string_literals;
+    std::string texts;
+    std::string shown;
+    SUBCASE("city without")
+    {
+        texts = "Caller\0Sixteen letters.AB1CDE\0State\0Country\0\0"s;
+        shown = "Caller";
+    }
+    SUBCASE("name without")
+    {
+        texts = "Seventeen lettersCity\0AB1CDE\0State\0Country\0\0"s;
+        shown = "Seventeen letter";
+    }
+    SUBCASE("both without")
+    {
+        texts = "Seventeen lettersSixteen letters.AB1CDE\0State\0Country\0\0"s;
+        shown = "Seventeen letter";
+    }
+    SUBCASE("name with, city without")
+    {
+        texts = "Seventeen letters\0Sixteen letters.AB1CDE\0State\0Country\0\0"s;
+        shown = "Seventeen letter";
+    }
+    SUBCASE("both with")
+    {
+        texts = "Seventeen letters\0Fifteen letters\0AB1CDE\0State\0Country\0\0"s;
+        shown = "Seventeen letter";
+    }
+    SUBCASE("one letter shorter, and no city")
+    {
+        texts = "Sixteen letters.\0\0AB1CDE\0State\0Country\0\0"s;
+        shown = "Sixteen letters.";
+    }
+    std::vector<std::uint8_t> record(6, 0);
+    record.insert(record.end(), texts.begin(), texts.end());
+    chip.put(0x05500000, record);
+    chip.put(0x04000000, {0x02, 0x00, 0x00, 0x02, 0, 0, 0, 0}); // 1000001 at 0
+    chip.put(0x04840000, {1, 0, 0, 0});
+
+    SpiNand nand(chip, noDelay);
+    D878Uv2Storage storage(nand);
+    storage.start();
+    D878Uv2Codeplug cp(storage);
+    D878Uv2Codeplug::DmrUser user;
+    REQUIRE(cp.dmrUser(1000001, user));
+    CHECK(std::string(user.name.data()) == shown);
+    CHECK(std::string(user.callsign.data()) == "AB1CDE");
+}
+
 TEST_CASE("a digital channel roams unless its exclusion bit is set")
 {
     auto r = sampleRecord();
