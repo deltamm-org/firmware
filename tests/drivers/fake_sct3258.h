@@ -45,6 +45,9 @@ public:
     /// with the wake's, before it, and the wake's own after wakeLateUs.
     bool restAnswersOnWake = false;
     unsigned wakeLateUs = 0;
+    /// The next so many wakes of a resting chip go unheard, as on its way
+    /// to idle.
+    int wakesMissed = 0;
     /// While a late reply is held, the replies after it wait behind it, as
     /// a chip answering in order does.
     bool inOrder = false;
@@ -134,6 +137,10 @@ private:
         }
         const std::uint8_t type = p[0];
         const std::uint8_t field = p.size() > 1 ? p[1] : 0;
+        if (wakesMissed > 0 && type == 0x00 && field == 0x15 && p.size() > 2 && p[2] == 0x00) {
+            --wakesMissed;
+            return;
+        }
         if (echoInstead != 0) {
             queue(0x00, {echoInstead, 0x00});
             return;
@@ -181,7 +188,7 @@ private:
         if (restAnswersOnWake && lowPower && p[2] != 0x00) {
             m_out.resize(before);
             m_restAnswer = fresh;
-        } else if (restAnswersOnWake && lowPower && !m_restAnswer.empty()) {
+        } else if (restAnswersOnWake && lowPower && !m_restAnswer.empty() && !fresh.empty()) {
             m_out.resize(before);
             m_out.insert(m_out.end(), m_restAnswer.begin(), m_restAnswer.end());
             m_restAnswer.clear();

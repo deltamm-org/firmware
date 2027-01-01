@@ -761,7 +761,15 @@ bool Sct3258Baseband::rest(bool audioOn)
 
 bool Sct3258Baseband::wake()
 {
-    return m_info.running && m_chip.wake();
+    if (!m_info.running) {
+        return false;
+    }
+    const bool rested = m_chip.resting();
+    const bool woke = m_chip.wake();
+    if (rested && woke && m_chip.wokenAgain()) {
+        log::debug("baseband") << "woke on the second try";
+    }
+    return woke;
 }
 
 bool Sct3258Baseband::listenAgain()

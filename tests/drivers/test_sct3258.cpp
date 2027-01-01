@@ -411,3 +411,43 @@ TEST_CASE("a woken chip's late answer to the wake does not pass for the next pac
     CHECK(sct.control(carrier) == 0);
     CHECK(sct.refusedInRow() == 0);
 }
+
+TEST_CASE("a wake the chip does not hear is sent once more")
+{
+    FakeSct3258 chip;
+    auto wait = [&chip](unsigned us) { chip.wait(us); };
+    Sct3258 sct(chip, wait);
+    std::uint8_t ack = 0;
+    REQUIRE(sct.boot(Blob, ack) == Sct3258::BootResult::Ready);
+    chip.restAnswersOnWake = true;
+    chip.inOrder = true;
+    const std::uint8_t carrier[] = {Sct3258::CarrierReady, 0};
+
+    REQUIRE(sct.rest());
+    REQUIRE(sct.wake());
+    CHECK_FALSE(sct.wokenAgain());
+
+    chip.packets.clear();
+    chip.wakesMissed = 1;
+    REQUIRE(sct.rest());
+    CHECK(sct.wake());
+    CHECK(sct.wokenAgain());
+    CHECK(chip.packets.size() == 3);
+    CHECK(sct.control(carrier) == 0);
+    CHECK(sct.codecWrite(0, 0x2A, 0x30));
+    CHECK(sct.refusedInRow() == 0);
+
+    // The packet that finds the chip resting wakes it the same way.
+    chip.packets.clear();
+    chip.wakesMissed = 1;
+    REQUIRE(sct.rest());
+    CHECK(sct.control(carrier) == 0);
+    CHECK(chip.packets.size() == 4);
+
+    // Twice and no more.
+    chip.packets.clear();
+    chip.wakesMissed = 2;
+    REQUIRE(sct.rest());
+    CHECK_FALSE(sct.wake());
+    CHECK(chip.packets.size() == 3);
+}

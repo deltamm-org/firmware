@@ -392,7 +392,11 @@ bool Sct3258::wake()
     // taken here when it comes soon, and dropped by the next request when
     // it comes later.
     const std::uint8_t normal[] = {ChipLowPower, LowPowerNormal};
-    const bool woke = control(normal) == 0;
+    // One sent just after the rest can go unanswered, the chip still on its
+    // way to idle: then it is sent again.
+    const int first = control(normal, WakeTryMs);
+    m_wokenAgain = first < 0;
+    const bool woke = (m_wokenAgain ? control(normal) : first) == 0;
     Packet late;
     for (int i = 0; i < MaxStalePackets && receive(late, WakeAnswerMs); ++i) {
         if (!isReport(late)) {
