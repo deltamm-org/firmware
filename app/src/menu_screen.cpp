@@ -275,6 +275,26 @@ void drawListScreen(Display &d, std::string_view title, std::span<const ListRow>
     drawHintBar(d, hint);
 }
 
+void drawTextPage(Display &d, std::string_view title, std::span<const TextLine> lines, std::size_t first,
+    std::size_t count, std::string_view hint)
+{
+    constexpr int LineH = 10;
+    constexpr auto Shown = static_cast<std::size_t>(TextLines);
+    static_assert(4 + TextLineChars * 5 + ScrollW <= 160, "a line and the scroll bar fit");
+    // The place in pages; the last page may share lines with the one before.
+    drawTitleBand(d, title, (first + Shown - 1) / Shown, (count + Shown - 1) / Shown);
+    for (int i = 0; i < TextLines; ++i) {
+        const auto at = static_cast<std::size_t>(i);
+        const TextLine line = at < lines.size() ? lines[at] : TextLine{};
+        const int y = ListTop + i * LineH;
+        band(d, y, LineH, {{4, y + 1, line.text, &Small, line.heading ? p::Text : p::Dim}}, p::Ground, 0, d.width() - ScrollW);
+    }
+    const int end = ListTop + TextLines * LineH;
+    drawScrollBar(d, ListTop, end - ListTop, first, TextLines, count);
+    fillArea(d, 0, end, d.width(), d.height() - StandbyScreen::HintH - end, p::Ground);
+    drawHintBar(d, hint);
+}
+
 void drawMenuScreen(Display &d, std::string_view title, std::span<const ListRow> rows, std::size_t first,
     std::size_t count, std::size_t cursor, std::string_view about1, std::string_view about2, std::string_view hint)
 {

@@ -36,7 +36,8 @@ These lists are under
 [ODC-By 1.0](https://opendatacommons.org/licenses/by/1-0/)
 (`LICENSES/ODC-By-1.0.txt`), and so are the dictionaries built from them
 and kept in a firmware image; the firmware's code stays under its own
-licence. Pass this notice on with an image that has a dictionary:
+licence. Menu > Tools > Credits names the sources on the radio; pass this
+notice on with an image that has a dictionary:
 
 > Contains information from FineWeb and FineWeb-2
 > (https://huggingface.co/HuggingFaceFW), which are made available under
