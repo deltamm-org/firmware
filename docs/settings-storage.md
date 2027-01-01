@@ -21,6 +21,7 @@ The code: `services/settings_store.h` (the interface the app uses),
 | GPS on or off; time zone | General settings | `Settings` |
 | Auto roaming (Menu > Roaming > Automatic); roaming zone | General settings | `Settings` |
 | Zone of each side | General settings | `Settings` |
+| Main side; dual watch on or off | General settings | `Settings` |
 | Place in each zone's channel list | Zone channel selections | `ZoneSelections` |
 | GPS satellite systems | Extended general settings | `SettingsExtension` |
 | A channel's power and squelch mode | The channel's record | `ChannelBanks` |
@@ -36,9 +37,10 @@ The auto lock time shares its field with the menu exit time, in 5 s
 steps up to 60 s.
 
 The app hands over values as they change: the menu, the zone list, the
-channel knob, and the console's `save`, `light time`, `roam auto` and
-`mic gain`. The VFO and the console's other commands (`lock ...`,
-`light`, `fm ...`, `gps ...`) are not kept.
+channel knob, a side key swapping the sides, and the console's `save`,
+`light time`, `roam auto`, `mic gain`, `dual on|off` and `ab`. The VFO
+and the console's other commands (`lock ...`, `light`, `fm ...`,
+`gps ...`) are not kept.
 
 ## When it is written
 

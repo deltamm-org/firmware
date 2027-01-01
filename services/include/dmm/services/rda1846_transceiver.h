@@ -75,7 +75,9 @@ public:
 
     bool present() { return m_chip.present(); }
     bool start();
-    const char *receive(const FmChannel &channel, int squelchLevel);
+    /// @p logged false: a set-up made again in turn, as for dual watch,
+    /// whose squelch was logged before.
+    const char *receive(const FmChannel &channel, int squelchLevel, bool logged = true);
     const char *transmit(const FmChannel &channel, PowerLevel level);
     void endTransmit();
     /// The power-amplifier control value of the running transmission, or 0.

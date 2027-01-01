@@ -62,13 +62,15 @@ struct Transmitting
 {
     bool on;
 };
-/// A DMR call is heard (active) or over: who is calling and whom.
+/// A DMR call is heard (active) or over: who is calling and whom, and
+/// whether on the dual watch's other side.
 struct DmrCall
 {
     bool active;
     bool group;
     std::uint32_t source;
     std::uint32_t destination;
+    bool otherSide = false;
 };
 /// Roaming on the current channel: a search under way, or the repeater in
 /// use (@c site -1: none yet) with its output frequency and colour code.
@@ -80,8 +82,15 @@ struct Roaming
     std::uint32_t receiveHz;
     std::uint8_t colourCode;
 };
-/// The squelch opened (true) or closed.
+/// The squelch opened (true) or closed, on the main side or the dual
+/// watch's other side.
 struct Receiving
+{
+    bool on;
+    bool otherSide = false;
+};
+/// The dual watch's other side is not received (on), or is set anew.
+struct WatchRefused
 {
     bool on;
 };
@@ -114,6 +123,17 @@ struct MicrophoneGain
     static constexpr std::int8_t FromCodeplug = -2;
     std::int8_t dmrDb;
     std::int8_t fmDb;
+};
+/// Turns dual watch on or off as Menu > Channel > Dual watch does
+/// (console).
+struct SetDualWatch
+{
+    bool on;
+};
+/// Makes the other side the main one, as a side key set to it does
+/// (console).
+struct SwapSides
+{
 };
 /// What the key lock covers.
 struct KeyLockSettings
@@ -183,7 +203,7 @@ struct Gps
 };
 
 using Message = std::variant<Backlight, BacklightTime, ShowTestPattern, ShowLog, ShowKeyTest, ShowTextInput, ToggleView, PanelPower, Keys, KeyEvent, EncoderClicks,
-    EncoderRaw, Volume, Battery, SwitchingOff, Transmitting, Receiving, DmrCall, Roaming, ShowStandby, SetKeyLock, BatterySave, SetAutoRoaming, MicrophoneGain, KeyLockSettings, KeyLockReport, SelectChannel, SettingsReport, Notice, PcWriting, Gps>;
+    EncoderRaw, Volume, Battery, SwitchingOff, Transmitting, Receiving, WatchRefused, DmrCall, Roaming, ShowStandby, SetKeyLock, BatterySave, SetAutoRoaming, MicrophoneGain, SetDualWatch, SwapSides, KeyLockSettings, KeyLockReport, SelectChannel, SettingsReport, Notice, PcWriting, Gps>;
 
 /// Starts the ui task, which owns @p display.
 /// @p input (may be nullptr) gives the key labels; @p settingsStore (may

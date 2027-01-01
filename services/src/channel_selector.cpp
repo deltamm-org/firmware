@@ -10,7 +10,7 @@ bool ChannelSelector::load()
     if (const auto s = m_codeplug.settings()) {
         m_settings = *s;
     }
-    m_sideB = m_settings.sideBMain;
+    m_sideB = m_settings.sideBMain == (m_role == Role::Main);
     m_zone = m_sideB ? m_settings.zoneB : m_settings.zoneA;
     const bool zoneOk = selectZone(m_zone) || stepZone(1);
     if (!zoneOk || (m_sideB ? m_settings.vfoB : m_settings.vfoA)) {

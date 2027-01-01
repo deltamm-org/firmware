@@ -59,6 +59,8 @@ void encodeSettings(const CodeplugSettings &s, std::span<std::uint8_t, SettingsB
 {
     b[0x09] = clampTo(s.squelchA, 0, 5);
     b[0x0A] = clampTo(s.squelchB, 0, 5);
+    b[0x2C] = s.sideBMain ? 1 : 0;
+    b[0x2D] = s.dualWatch ? 1 : 0;
     b[0xBE] = static_cast<std::uint8_t>((b[0xBE] & ~0x1Bu) | (s.keyLock.knob ? 0x01u : 0u) |
         (s.keyLock.keypad ? 0x02u : 0u) | (s.keyLock.side ? 0x08u : 0u) | (s.keyLock.forced ? 0x10u : 0u));
     // Auto key lock follows the menu exit time: 5 s steps from 5 s.

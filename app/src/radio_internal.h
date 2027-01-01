@@ -50,6 +50,7 @@ struct Heard
 {
     bool cut = false;                       // a waiting message ended it first
     bool refused = false;                   // the frequency is not received
+    bool carrier = false;                   // a carrier came: it listened on for slot timing
     std::uint8_t colourCode = NoColourCode; // of a burst heard after slot timing
     services::roaming::LevelMean level;     // of the repeater whose burst it was
     int rssiDbm = 0;                        // the level read, also with nothing on the air

@@ -96,8 +96,11 @@ struct Event
     bool inverted = false;     // earlier slot numbers were the other way round
     bool inboundBusy = false;  // a repeater's inbound channel is in use
     std::uint8_t nextSlot = 0; // a repeater's next outbound slot, 1 or 2
-    // SyncLost.
-    std::uint8_t slot = 0; // 1 or 2
+    // SyncLost: the slot, 1 or 2. Burst: the slot it came in, by the
+    // receiver's numbering of a repeater's slots, which is right once the
+    // timing is verified (see inverted); on a direct channel it means
+    // nothing.
+    std::uint8_t slot = 0;
     // Burst.
     std::uint8_t colourCode = 0;
     bool voice = false;

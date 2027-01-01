@@ -27,6 +27,29 @@ struct GpsState
     bool asleep = false;
 };
 
+/// Dual watch on the home screen: the main side's letter on the top
+/// line, and the other side in the bottom row with its letter, the letter
+/// of the side heard lit.
+struct WatchView
+{
+    bool on = false;
+    char mainSide = 'A';
+    char otherSide = 'B';
+    /// The other side's channel: its name and place in its zone, or the
+    /// VFO.
+    std::string_view name;
+    std::size_t position = 0;
+    bool vfo = false;
+    /// What it receives on, and its DMR slot through a repeater (0 for
+    /// none).
+    std::uint32_t hz = 0;
+    std::uint8_t slot = 0;
+    /// The speaker is open for it.
+    bool heard = false;
+    /// The radio does not receive it.
+    bool refused = false;
+};
+
 /// What the standby screen shows besides the channel.
 struct StandbyState
 {
@@ -64,6 +87,8 @@ struct StandbyState
     std::uint8_t roamColourCode = 0;
     int roamPosition = 0;
     std::string_view roamSite;
+    /// Dual watch; off when not on.
+    WatchView watch;
 };
 
 /// A DMR call for the call screen.
@@ -96,7 +121,9 @@ lib::StaticString<48> bottomText(const services::ChannelSelector &sel, const Sta
 /// The radio's main screen, the home screen: a status bar, then rows as
 /// the layout sets them (a top line with the clock, a large name, a row on
 /// a panel, the power with a reading beside it, a bottom row), and a bar
-/// naming the quick keys.
+/// naming the quick keys. With dual watch the bottom row shows the other
+/// side, and the top line says when the main side's channel is receive
+/// only.
 class StandbyScreen
 {
 public:
@@ -125,6 +152,7 @@ private:
     void drawMiddle(services::Display &d, const services::ChannelSelector &sel, const StandbyState &s);
     void drawBeside(services::Display &d, const StandbyState &s);
     void drawBottom(services::Display &d, const services::ChannelSelector &sel, const StandbyState &s);
+    void drawWatch(services::Display &d, const StandbyState &s);
 
     /// The readings the screen shows now.
     services::HomeReadings m_shown;

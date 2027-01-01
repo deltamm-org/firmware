@@ -223,6 +223,8 @@ private:
     // receive again before it listens.
     bool m_rested = false;
     std::optional<DigitalTrims> m_digitalTrimsSent;
+    // The digital speaker gain last logged: each new one is logged once.
+    std::optional<std::array<std::uint8_t, 2>> m_speakerGainLogged;
     std::uint8_t m_colourCodeSent = 0;
     int m_digitalMicGainDb = microphone_gain::StandardDb;
     int m_analogMicGainDb = microphone_gain::StandardDb;

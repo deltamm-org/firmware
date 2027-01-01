@@ -45,6 +45,27 @@ TEST_CASE("the level is the mean of the last two readings, none older than Valid
     CHECK(h.find(4)->levelDbm() == -128);
 }
 
+TEST_CASE("time the radio listened elsewhere is not silence of a repeater")
+{
+    HeardList h;
+    h.heard(3, -80, Floor, 1000);
+    h.heard(4, -85, Floor, 1000);
+    // Away for 100 s of the 121 s: repeater 3 is still heard 120 s on;
+    // repeater 4, not shifted, is not.
+    h.deaf(3, 100'000, 101'000);
+    const std::uint32_t t = 1000 + HeardList::NotHeardMs + 50'000;
+    CHECK_FALSE(h.find(3)->notHeard(t));
+    CHECK(h.find(4)->notHeard(t));
+    CHECK(h.find(3)->notHeard(1000 + 100'000 + HeardList::NotHeardMs));
+    // Never later than now: a time away longer than it was silent counts
+    // up to now only.
+    h.deaf(4, 10'000'000, 200'000);
+    CHECK(h.find(4)->measuredMs == 200'000);
+    // One never heard stays so.
+    h.deaf(5, 1000, 200'000);
+    CHECK(h.find(5) == nullptr);
+}
+
 TEST_CASE("a steady level is reached from either side")
 {
     HeardList h;
@@ -904,7 +925,10 @@ TEST_CASE("the noise is the lowest of three readings, taken apart")
     HeardList h;
     h.keep(0);
     int dbm = 0;
+    CHECK(h.noiseDue(0));
     h.quiet(-90, 1000);
+    CHECK_FALSE(h.noiseDue(1000 + HeardList::NoiseEveryMs - 1));
+    CHECK(h.noiseDue(1000 + HeardList::NoiseEveryMs));
     h.quiet(-120, 1000 + HeardList::NoiseEveryMs - 1); // too soon
     h.quiet(-95, 1000 + HeardList::NoiseEveryMs);
     CHECK_FALSE(h.noise(dbm));                        // two only
@@ -1066,4 +1090,36 @@ TEST_CASE("a channel that starts roaming on a settings change counts for the nex
     // moves to repeater 3, and a talkgroup on the same repeater keeps it.
     CHECK(start.use(a, true, false, 0, -1) == 0);
     CHECK(start.use(a, true, true, 0, 3) == 3);
+}
+
+TEST_CASE("swapping dual watch's sides keeps the repeater in use between roaming channels")
+{
+    const roaming::OwnRepeater a{438'200'000, 430'600'000, 1};
+    const roaming::OwnRepeater b{145'600'000, 145'000'000, 1};
+    roaming::ChannelStart start;
+    CHECK(start.use(a, true, true, 0, -1) == 0);
+    // Roaming moved to repeater 3; the other side, a roaming channel of
+    // another repeater, listened through it and becomes the main side.
+    CHECK(start.use(b, true, false, 1, 3, true) == 3);
+    // And back.
+    CHECK(start.use(a, true, false, 0, 3, true) == 3);
+    // A side that does not roam, or one that comes after one that did not,
+    // starts on its own.
+    CHECK(start.use(b, false, false, 1, 3, true) == 1);
+    CHECK(start.use(a, true, false, 0, 3, true) == 0);
+}
+
+TEST_CASE("a reading just begun is known as such until it has its bursts")
+{
+    HeardList h;
+    CHECK_FALSE(h.readingStarting(0, 720));
+    h.started(2, -80, Floor, 1000);
+    CHECK(h.readingStarting(1000, 720));
+    CHECK(h.readingStarting(1719, 720));
+    CHECK_FALSE(h.readingStarting(1720, 720));
+    // With its bursts it no longer needs the time.
+    for (int i = 1; i < HeardList::ReadingBursts; ++i) {
+        h.stillHeard(2, -80, Floor, 1000 + static_cast<std::uint32_t>(i) * 60);
+    }
+    CHECK_FALSE(h.readingStarting(1500, 720));
 }
