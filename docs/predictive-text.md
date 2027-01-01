@@ -77,10 +77,10 @@ cmake --preset fw-d878uv2-release ... -DDMM_DICTIONARIES=fi
 
 | Dictionaries | Flash used, release build without the 2 KB baseband boot program |
 | --- | --- |
-| none | 237 KB |
-| English | 290 KB |
-| Finnish | 317 KB |
-| both | 370 KB |
+| none | 239 KB |
+| English | 292 KB |
+| Finnish | 319 KB |
+| both | 372 KB |
 
 CI builds and tests every choice.
 

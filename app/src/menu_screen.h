@@ -41,6 +41,22 @@ std::size_t firstShown(std::size_t cursor, std::size_t count, int rows);
 void drawListScreen(services::Display &d, std::string_view title, std::span<const ListRow> rows, std::size_t first,
     std::size_t count, std::size_t cursor, std::string_view hint);
 
+/// One line of a text screen; a heading is drawn brighter.
+struct TextLine
+{
+    std::string_view text;
+    bool heading = false;
+};
+
+/// Lines a text screen shows at once, and the characters on one.
+inline constexpr int TextLines = 9;
+inline constexpr int TextLineChars = 30;
+
+/// A text to read: @p lines are the ones shown, from line @p first of
+/// @p count.
+void drawTextPage(services::Display &d, std::string_view title, std::span<const TextLine> lines, std::size_t first,
+    std::size_t count, std::string_view hint);
+
 /// The menu: as a list of MenuRows rows, with a panel of two lines about
 /// the chosen row under them.
 void drawMenuScreen(services::Display &d, std::string_view title, std::span<const ListRow> rows, std::size_t first,

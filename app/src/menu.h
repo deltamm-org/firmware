@@ -63,6 +63,7 @@ enum class Item : std::uint8_t
     Log,       // opens the log
     KeyTest,   // opens the key test
     TextInput, // opens the text input test
+    Credits,   // opens the credits
     Version,
     Count,
 };

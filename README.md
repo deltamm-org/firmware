@@ -209,8 +209,8 @@ range, speaker amplifier, DMR and FM microphone gain), Home screen (a
 preset, or what each row shows, and what Up and Down do), Keys (what
 the lock covers, auto lock), Battery (battery save) and Clock (time
 zone).
-Tools opens the log and shows the version; debug builds also have the
-key test there (built in any build with `-DDMM_KEY_TEST=ON`). The panel
+Tools opens the log, the text input and the credits and shows the
+version; debug builds also have the key test there (built in any build with `-DDMM_KEY_TEST=ON`). The panel
 under the list says what the chosen row does (Display > Help text Off
 hides it). Menu opens a group or a row's value screen, and a digit from
 1 to 9 opens the row at that place.
@@ -316,6 +316,5 @@ MIT, see `LICENSE.md`. The Spleen font in `third_party/spleen/`, the
 glyph tables made from it in `services/src/fonts/` and the 5x8 font's
 Latin-1 glyphs in `tools/fontgen/` are BSD-2-Clause. The word lists in
 `third_party/words/`, and the dictionaries built from them into a
-firmware image, are ODC-By 1.0; share such an image with the notice in
-`third_party/words/README.md`. The repository follows the REUSE
-specification.
+firmware image, are ODC-By 1.0. Menu > Tools > Credits names these
+on the radio. The repository follows the REUSE specification.

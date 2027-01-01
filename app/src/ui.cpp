@@ -4,6 +4,7 @@
 #include "ui.h"
 
 #include "audio.h"
+#include "credits.h"
 #include "draw.h"
 #include "gps.h"
 #include "menu.h"
@@ -454,6 +455,7 @@ enum class View : std::uint8_t
     Message,
     TextInput,   // the text input test, from the menu
     TextOptions, // its options
+    Credits,     // who made what, from the menu
 };
 
 // The radio's working channel, from the codeplug; nullptr without one.
@@ -492,6 +494,8 @@ enum TextOption : std::uint8_t
 int textOption = 0;
 bool textChoosing = false;
 int textChoice = 0;
+
+CreditsScreen credits;
 
 int backlightLevel = DefaultBacklight;
 std::uint16_t backlightS = 0; // 0 = always on
@@ -1321,7 +1325,7 @@ void uiMain(void *)
     // The whole screen for the view; only through the pacer.
     auto drawView = [&] {
         const bool radioScreen =
-            view == View::Standby || isList(view) || view == View::Gps || view == View::TextInput || view == View::TextOptions;
+            view == View::Standby || isList(view) || view == View::Gps || view == View::TextInput || view == View::TextOptions || view == View::Credits;
         barHeader(radioScreen);
         if (view == View::Standby && heard.shown) {
             standby.drawCall(d, standbyState(), callInfo());
@@ -1359,6 +1363,10 @@ void uiMain(void *)
             standby.drawStatus(d, standbyState());
             drawBattery(d);
             drawTextOptions();
+        } else if (view == View::Credits) {
+            standby.drawStatus(d, standbyState());
+            drawBattery(d);
+            credits.draw(d);
         }
     };
     // The whole screen is out of date; a full redraw covers any notice, so
@@ -1392,6 +1400,8 @@ void uiMain(void *)
                 textScreen.draw(d, StandbyScreen::StatusH, textEditor, "Text input", keyText(Key::Front1));
             } else if ((parts & UiPacer::Text) != 0 && view == View::TextOptions) {
                 drawTextOptions();
+            } else if ((parts & UiPacer::Text) != 0 && view == View::Credits) {
+                credits.draw(d);
             }
         }
         if (noticeShown && volumeNoticeUp) {
@@ -1419,7 +1429,7 @@ void uiMain(void *)
     auto refreshLockMark = [&] {
         if (view == View::Log || view == View::KeyTest) {
             drawLockMark(d);
-        } else if (view == View::Standby || isList(view) || view == View::Gps || view == View::TextInput || view == View::TextOptions) {
+        } else if (view == View::Standby || isList(view) || view == View::Gps || view == View::TextInput || view == View::TextOptions || view == View::Credits) {
             standby.drawStatus(d, standbyState());
             drawBattery(d);
         }
@@ -1692,6 +1702,10 @@ void uiMain(void *)
         case menu::Item::TextInput:
             show(View::TextInput);
             break;
+        case menu::Item::Credits:
+            credits.open(hasDictionary());
+            show(View::Credits);
+            break;
         default:
             break;
         }
@@ -1827,6 +1841,18 @@ void uiMain(void *)
             break;
         case TextEditor::Result::Unchanged:
             break;
+        }
+    };
+    // In the credits Up and Down turn the page, the knob moves by a line.
+    auto creditsKey = [&](Key key, KeyDebouncer::EventType type) {
+        using Type = KeyDebouncer::EventType;
+        const bool press = type == Type::Press;
+        if ((press || type == Type::Repeat) && (key == Key::Up || key == Key::Down)) {
+            if (credits.move(key == Key::Up ? -TextLines : TextLines)) {
+                drawTextScreen();
+            }
+        } else if (press && (key == Key::Exit || key == Key::Menu)) {
+            show(View::Menu);
         }
     };
     // A key on the standby screen or the zone list, after the lock let it
@@ -2143,6 +2169,10 @@ void uiMain(void *)
                                    }
                                    return;
                                }
+                               if (view == View::Credits) {
+                                   creditsKey(e.key, e.type);
+                                   return;
+                               }
                                if (channels != nullptr && (view == View::Standby || isList(view))) {
                                    channelKey(e.key, e.type);
                                }
@@ -2327,6 +2357,10 @@ void uiMain(void *)
                                refreshValues();
                                if (view == View::TextInput && moved != 0) {
                                    if (textEditor.move(moved) == TextEditor::Result::Changed) {
+                                       drawTextScreen();
+                                   }
+                               } else if (view == View::Credits && moved != 0) {
+                                   if (credits.move(moved)) {
                                        drawTextScreen();
                                    }
                                } else if (view == View::TextOptions && moved != 0) {
