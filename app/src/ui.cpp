@@ -1706,9 +1706,13 @@ void uiMain(void *)
                 zonePicker.move(key == Key::Up ? -1 : 1);
                 pacer.want(UiPacer::List, os::nowMs());
             } else if (press && (key == Key::Menu || key == Key::Front1)) {
-                channels->selectZone(zonePicker.chosen());
+                const bool ok = channels->selectZone(zonePicker.chosen());
                 show(View::Standby);
-                useChannel();
+                if (ok) {
+                    useChannel();
+                } else {
+                    notice("No channels");
+                }
             } else if (press && key == Key::Exit) {
                 show(View::Standby);
             }

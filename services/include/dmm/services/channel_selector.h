@@ -37,7 +37,7 @@ public:
 
     const CodeplugSettings &settings() const { return m_settings; }
     bool vfoMode() const { return m_vfo; }
-    /// The channel to use now, if any.
+    /// The channel to use now; there is one from load() on.
     const std::optional<Channel> &current() const { return m_current; }
 
     std::uint8_t zone() const { return m_zone; }
@@ -54,11 +54,14 @@ public:
     }
 
     /// Moves @p steps channels on in the zone, wrapping; skips channels
-    /// the codeplug cannot read. False when the zone is empty.
+    /// the codeplug cannot read. False when the zone has none it can: the
+    /// channel in use stays.
     bool step(int steps);
     /// Moves to the next or previous zone in use, keeping that zone's last
-    /// selected channel.
+    /// selected channel; skips zones with no readable channel.
     bool stepZone(int steps);
+    /// Moves to @p zone. False when it is not in use or has no readable
+    /// channel: the zone and channel in use stay.
     bool selectZone(std::uint8_t zone);
     /// Every zone in use; returns how many.
     std::size_t zones(std::span<std::uint8_t> out) { return m_codeplug.zonesInUse(out); }
@@ -75,7 +78,8 @@ public:
 
     /// Switches to the VFO at @p hz, with the VFO record's other settings.
     void tune(std::uint32_t hz);
-    /// Back to the memory channel.
+    /// Back to the memory channel. False when the zone has none that can be
+    /// read: the VFO stays in use.
     bool memoryMode();
 
 private:
