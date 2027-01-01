@@ -68,7 +68,7 @@ enum class Wake : std::uint8_t
 {
     Answered,
     NoAnswer,
-    Refused, // not sent: the baseband is not running or the transmitter refused; @p problem says why
+    Refused, // not sent: receive-only channel, no running baseband or the transmitter refused; @p problem says why
     Stopped, // PTT went up or the channel changed before the repeater answered
 };
 Wake wakeRepeater(int tries, const char *&problem);

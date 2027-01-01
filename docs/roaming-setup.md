@@ -181,6 +181,7 @@ settings:
   tries the repeater in use, then the ones it heard lately, strongest
   first, then the rest of the list, waking quiet ones, and stops at the
   first with a good signal. `No repeater answered` means none answered.
+  On a receive-only channel the radio wakes none and only listens.
 - **PTT:** before a call the radio wakes the repeater in use. If it does
   not answer, or no repeater is in use yet, the radio searches and the
   call goes out through the repeater it found, as long as PTT is still
