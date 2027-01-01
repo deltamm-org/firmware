@@ -58,12 +58,19 @@ struct Heard
 // carrier within @p carrierMs, then slot timing within @p timingMs, then a
 // burst within @p burstMs.
 Heard listenHere(os::Ticks carrierMs, os::Ticks timingMs, os::Ticks burstMs);
+// What is on the air there.
+enum class OnAir : std::uint8_t
+{
+    Nothing,
+    Repeater, // its slot timing was found
+    Other,    // a carrier with no slot timing: in use by something else, or not readable
+};
 // Listens on it for a repeater already on the air: a carrier within
-// @p carrierMs, then its timing as channel access allows. True if found.
-bool onAirHere(os::Ticks carrierMs);
+// @p carrierMs, then its timing as channel access allows.
+OnAir onAirHere(os::Ticks carrierMs);
 // Wakes the repeater on it as a call would, @p tries times at most; the
-// tries end once the PTT of the call being set up goes up or another
-// channel is asked for.
+// tries end once the PTT of the call being set up goes up, another channel
+// is asked for or a carrier is on the air.
 enum class Wake : std::uint8_t
 {
     Answered,

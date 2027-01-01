@@ -331,9 +331,13 @@ strongest that answered. A repeater that answers is judged by its level
 in the heard list, so a current reading from before (a beacon) counts
 with the new one: one reading can be a few dB off. A repeater already on
 the air needs no wake-up; one that shows a carrier but no timing yet
-after a wake-up is slower to start and gets as long as one already on
-the air. Calls and searches wake a repeater the same way. A repeater in
-use that does not answer is marked: weak, until it is heard again or is not heard.
+after a wake-up is slower to start: while its carrier lasts it is not
+woken again, but gets as long as one already on the air, and the time of
+the tries left. With a carrier but no timing on the air before any
+wake-up, none is sent: a search passes the repeater by and does not mark
+it. Calls and searches wake a repeater the same way. A repeater in use
+that does not answer is marked: weak, until it is heard again or is not
+heard.
 
 ### 3.8 The zone's order
 

@@ -938,6 +938,18 @@ bool setUpCancelled()
     });
 }
 
+// Waits up to @p ms for the slot timing of what is on the air: shorter when
+// its carrier ends or the set-up is stopped. True once the timing is found.
+// Inline, as it runs on the radio task's deepest call path.
+[[gnu::always_inline]] inline bool awaitTiming(os::Ticks ms)
+{
+    const os::Ticks start = os::nowMs();
+    while (!timingFound && carrierHeard && !setUpCancelled() && os::nowMs() - start < ms) {
+        awaitDmrEvent(services::dmr::Event::Kind::SlotFound, DmrCarrierPollMs);
+    }
+    return timingFound;
+}
+
 // Messages that end a search early; the call a search was for then stays
 // off the air.
 bool cutsSearch(const Message &m)
@@ -1097,10 +1109,7 @@ CallStart startDigitalTransmit(services::FmChannel channel)
     // soon. It is not woken: the radio waits for its timing or the end of
     // its carrier.
     if (dmrRepeater && !timingFound && carrierHeard) {
-        const os::Ticks start = os::nowMs();
-        while (!timingFound && carrierHeard && !setUpCancelled() && os::nowMs() - start < OnAirWaitMs) {
-            awaitDmrEvent(services::dmr::Event::Kind::SlotFound, DmrCarrierPollMs);
-        }
+        awaitTiming(OnAirWaitMs);
         log::info("dmr") << "repeater on the air: timing "
                          << (timingFound ? "found" : carrierHeard ? "not found"
                                                                   : "not found, carrier gone");
@@ -1268,14 +1277,18 @@ Heard listenHere(os::Ticks carrierMs, os::Ticks timingMs, os::Ticks burstMs)
     return h;
 }
 
-bool onAirHere(os::Ticks carrierMs)
+OnAir onAirHere(os::Ticks carrierMs)
 {
     dmrReceive();
     if (receiveRefusal != nullptr) {
-        return false;
+        return OnAir::Nothing;
     }
     awaitDmrEvent(services::dmr::Event::Kind::CarrierFound, carrierMs);
-    return carrierHeard && awaitDmrEvent(services::dmr::Event::Kind::SlotFound, FindSyncMs);
+    if (carrierHeard && awaitDmrEvent(services::dmr::Event::Kind::SlotFound, FindSyncMs)) {
+        return OnAir::Repeater;
+    }
+    // The carrier may have gone meanwhile.
+    return carrierHeard ? OnAir::Other : OnAir::Nothing;
 }
 
 [[gnu::noinline, gnu::cold]] void logWakeNotSent(const char *why)
@@ -1286,7 +1299,8 @@ bool onAirHere(os::Ticks carrierMs)
 // Each try keys the transmitter for one wake-up block, the carrier on
 // through it as there is no slot timing yet, then listens for the
 // repeater's timing. A carrier without timing yet is a repeater slower to
-// start: it gets as long as one already on the air.
+// start: it gets as long as one already on the air, and the time of the
+// tries left, as none transmits over it.
 Wake wakeRepeater(int tries, const char *&problem)
 {
     problem = nullptr;
@@ -1315,7 +1329,7 @@ Wake wakeRepeater(int tries, const char *&problem)
     const std::uint32_t id = ownDmrId();
     bool answered = false;
     withBaseband([&](auto &b) {
-        for (int t = 0; t < tries && !answered && !setUpCancelled(); ++t) {
+        for (int t = 0; t < tries && !answered && !carrierHeard && !setUpCancelled(); ++t) {
             problem = keyTransmitter(wake);
             if (problem != nullptr) {
                 unkeyTransmitter();
@@ -1325,12 +1339,14 @@ Wake wakeRepeater(int tries, const char *&problem)
             const bool sent = b.wakeRepeater(dmrSettings, id) && awaitDmrEvent(services::dmr::Event::Kind::AllSent, DmrEndMs);
             unkeyTransmitter();
             showTransmitting(false);
+            // The new reception reports a carrier afresh.
+            carrierHeard = false;
             const bool listening = sent && b.setDigital(dmrSettings, fmChannel.receiveHz, dmrTransmitHz(), dmrRepeater) &&
                 fm->receive(fmChannel, 1) == nullptr;
             answered = listening && awaitDmrEvent(services::dmr::Event::Kind::SlotFound, RepeaterWakeMs);
             const bool slow = listening && !answered && carrierHeard;
             if (slow) {
-                answered = awaitDmrEvent(services::dmr::Event::Kind::SlotFound, FindSyncMs);
+                answered = awaitTiming(FindSyncMs * static_cast<os::Ticks>(tries - t));
             }
             logWakeTry(t + 1, sent, slow, answered);
         }
