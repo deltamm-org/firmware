@@ -1303,6 +1303,13 @@ Wake wakeRepeater(int tries, const char *&problem)
         logWakeNotSent(problem);
         return Wake::Refused;
     }
+    // Nothing is sent on a receive-only channel: a search there only
+    // listens.
+    if (receiveOnly) {
+        problem = "the channel is receive only";
+        logWakeNotSent(problem);
+        return Wake::Refused;
+    }
     services::FmChannel wake = callChannel();
     wake.continuous = true;
     const std::uint32_t id = ownDmrId();
