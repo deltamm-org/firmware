@@ -187,6 +187,77 @@ TEST_CASE("zones step to the next one in use, both ways")
     CHECK(std::string(label) == "Far");
 }
 
+TEST_CASE("a zone with no readable channel is not taken")
+{
+    FakeCodeplug cp = sample();
+    cp.zones[5] = {100, 101}; // channels no longer in the codeplug
+    cp.zones[6] = {};
+    ChannelSelector sel(cp);
+    REQUIRE(sel.load());
+    sel.setPower(dmm::services::PowerLevel::Turbo);
+    for (const std::uint8_t zone : {std::uint8_t{5}, std::uint8_t{6}}) {
+        CHECK_FALSE(sel.selectZone(zone));
+        CHECK(sel.zone() == 0);
+        CHECK(std::string(sel.zoneName()) == "Local");
+        CHECK(sel.zoneSize() == 3);
+        CHECK(sel.position() == 2);
+        CHECK(sel.channelIndex() == 11);
+        CHECK(name(sel) == "RPT");
+        CHECK(sel.current()->power == dmm::services::PowerLevel::Turbo); // not loaded again
+    }
+    REQUIRE(sel.step(1)); // on in the zone still in use
+    CHECK(name(sel) == "UHF");
+    REQUIRE(sel.stepZone(2)); // to zone 3 and round, past the others
+    CHECK(sel.zone() == 0);
+}
+
+TEST_CASE("the VFO stays in use when no memory channel can be read")
+{
+    FakeCodeplug cp = sample();
+    cp.vfoA = Channel{};
+    cp.zones[5] = {100, 101};
+    ChannelSelector sel(cp);
+    REQUIRE(sel.load());
+    sel.tune(145'450'000);
+    CHECK_FALSE(sel.selectZone(5));
+    CHECK(sel.zone() == 0);
+    CHECK(sel.vfoMode());
+    REQUIRE(sel.selectZone(3)); // for the way back
+    CHECK(sel.vfoMode());
+    CHECK(sel.current()->receiveHz == 145'450'000);
+    cp.channels.erase(20);
+    CHECK_FALSE(sel.memoryMode());
+    CHECK(sel.vfoMode());
+    REQUIRE(sel.current());
+    CHECK(sel.current()->receiveHz == 145'450'000);
+    cp.addChannel(20, 438'000'000, "FAR");
+    REQUIRE(sel.memoryMode());
+    CHECK_FALSE(sel.vfoMode());
+    CHECK(name(sel) == "FAR");
+
+    FakeCodeplug none;
+    none.vfoA = Channel{};
+    none.zones[0] = {100};
+    ChannelSelector vfoOnly(none);
+    CHECK_FALSE(vfoOnly.load());
+    CHECK(vfoOnly.vfoMode());
+    CHECK_FALSE(vfoOnly.memoryMode());
+    CHECK(vfoOnly.vfoMode());
+    CHECK(vfoOnly.current());
+}
+
+TEST_CASE("channels that can no longer be read leave the one in use")
+{
+    FakeCodeplug cp = sample();
+    ChannelSelector sel(cp);
+    REQUIRE(sel.load());
+    cp.channels.clear();
+    CHECK_FALSE(sel.step(1));
+    CHECK_FALSE(sel.step(-2));
+    CHECK(name(sel) == "RPT");
+    CHECK(sel.position() == 2);
+}
+
 TEST_CASE("an unused starting zone falls back to the next zone in use")
 {
     FakeCodeplug cp = sample();
@@ -194,6 +265,13 @@ TEST_CASE("an unused starting zone falls back to the next zone in use")
     ChannelSelector sel(cp);
     REQUIRE(sel.load());
     CHECK(sel.zone() == 3);
+
+    cp.zones[2] = {100}; // a channel no longer in the codeplug
+    cp.zones[1] = {10};
+    cp.s.zoneA = 2;
+    ChannelSelector unreadable(cp);
+    REQUIRE(unreadable.load());
+    CHECK(unreadable.zone() == 3);
 }
 
 TEST_CASE("the VFO keeps the VFO record's offset and returns to the memory channel")
