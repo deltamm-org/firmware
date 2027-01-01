@@ -231,6 +231,7 @@ void takeNewZone()
 struct Probe
 {
     bool answered = false;
+    bool occupied = false; // a carrier without a repeater's timing: not woken
     bool woken = false;
     bool stopped = false; // PTT up or a channel change during the wake-up: nothing learnt
     int rssiDbm = 0;      // the level read
@@ -240,6 +241,7 @@ struct Probe
 [[gnu::noinline]] void logProbe(int i, const Probe &p)
 {
     const char *what = p.stopped ? "wake-up stopped"
+        : p.occupied             ? "carrier, no timing: not woken"
         : !p.answered            ? "no answer"
         : p.woken                ? "answered the wake-up"
                                  : "on the air";
@@ -250,16 +252,18 @@ struct Probe
     }
 }
 
-// Listens on repeater @p i and, when it is quiet, wakes it as a call
-// would, @p tries times at most.
+// Listens on repeater @p i and, when its frequency is quiet, wakes it as a
+// call would, @p tries times at most.
 [[gnu::noinline]] Probe probe(int i, int tries)
 {
     tuneTo(i);
     Probe p;
     // A repeater on the air (a beacon, a call) shows its timing without a
     // wake-up.
-    p.answered = onAirHere(ProbeListenMs);
-    p.woken = !p.answered && ownDmrId() != 0 && transmitAllowed(siteAt(i).transmitHz);
+    const OnAir heard = onAirHere(ProbeListenMs);
+    p.answered = heard == OnAir::Repeater;
+    p.occupied = heard == OnAir::Other;
+    p.woken = heard == OnAir::Nothing && ownDmrId() != 0 && transmitAllowed(siteAt(i).transmitHz);
     if (p.woken) {
         const char *problem = nullptr;
         const Wake w = wakeRepeater(tries, problem);
