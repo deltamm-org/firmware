@@ -112,7 +112,8 @@ public:
     static constexpr std::uint8_t WorkTransmit = 2;
 
     // CHIP_LOWPWR values: the idle mode halts the chip's processor clock
-    // and keeps its state.
+    // and keeps its state; any command wakes it. Normal runs it again.
+    static constexpr std::uint8_t LowPowerNormal = 0x00;
     static constexpr std::uint8_t LowPowerIdle = 0x04;
     static constexpr std::uint8_t LowPowerCodecOff = 0x10;
 
@@ -181,6 +182,18 @@ public:
     /// Sends a control field and checks the chip's answer: the same field
     /// with status 0. Returns the status, or -1 without an answer.
     int control(std::span<const std::uint8_t> fields, unsigned timeoutMs = ReplyMs);
+    /// Puts the chip into its idle, with the codec powered down unless
+    /// @p codecOn. The next packet sent to it wakes it first. The chip
+    /// answers only once woken, so this cannot tell whether it was taken:
+    /// always true.
+    bool rest(bool codecOn = false);
+    /// Wakes a resting chip now, codec included; one awake is left as it
+    /// is. A wake not answered is sent once more. False if the chip did not
+    /// take that one either.
+    bool wake();
+    /// The last wake() of a resting chip had to be sent twice.
+    bool wokenAgain() const { return m_wokenAgain; }
+    bool resting() const { return m_resting; }
     /// As control(), in a packet of @p type (TypeDmr for DMR fields).
     int control(std::uint8_t type, std::span<const std::uint8_t> fields, unsigned timeoutMs = ReplyMs);
 
@@ -239,6 +252,13 @@ public:
 
 private:
     int m_lastFrameReply = -1;
+    bool m_resting = false;
+    bool m_wokenAgain = false;
+    // How long the first wake waits before it is sent again: several times
+    // what the chip takes to answer.
+    static constexpr unsigned WakeTryMs = 10;
+    // The wake's own answer, after the late one to the rest.
+    static constexpr unsigned WakeAnswerMs = 20;
     int m_refusedInRow = 0;
     WaitTrace m_wait;
     void trace(const Packet &packet);

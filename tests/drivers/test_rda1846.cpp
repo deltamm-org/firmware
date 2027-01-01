@@ -166,6 +166,35 @@ TEST_CASE("receive and transmit always pass through idle")
     CHECK(bus.log == std::vector<Write>{{0x30, 0x7006}});
 }
 
+TEST_CASE("deep sleep keeps the width bits and waits after powering up")
+{
+    LoggingBus bus;
+    Rda1846 chip(bus, TestTuning);
+    chip.setBandwidth(Rda1846::Bandwidth::Wide);
+    chip.setMode(Rda1846::Mode::Receive);
+    bus.log.clear();
+    chip.powerDown();
+    CHECK(chip.mode() == Rda1846::Mode::PowerDown);
+    CHECK(bus.log == std::vector<Write>{{0x30, 0x7006}, {0x30, 0x7002}});
+    bus.log.clear();
+    sleptMs = 0;
+    chip.powerUp(sleep);
+    CHECK(chip.mode() == Rda1846::Mode::Idle);
+    CHECK(bus.log == std::vector<Write>{{0x30, 0x7006}});
+    CHECK(sleptMs == 10);
+    bus.log.clear();
+    chip.powerUp(sleep); // not powered down: nothing
+    CHECK(bus.log.empty());
+    CHECK(sleptMs == 10);
+
+    // Narrow, and through setMode.
+    chip.setBandwidth(Rda1846::Bandwidth::Narrow);
+    bus.log.clear();
+    chip.setMode(Rda1846::Mode::PowerDown);
+    CHECK(chip.mode() == Rda1846::Mode::PowerDown);
+    CHECK(bus.log == std::vector<Write>{{0x30, 0x4006}, {0x30, 0x4002}});
+}
+
 TEST_CASE("start writes the tuning's lists around the calibration run, with their waits")
 {
     LoggingBus bus;

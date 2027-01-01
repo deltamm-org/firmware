@@ -110,6 +110,7 @@ Sct3258::BootResult Sct3258::boot(std::span<const std::uint8_t> blob, std::uint8
     // packet framing.
     m_bus.write(blob.data(), blob.size());
     m_parser.reset();
+    m_resting = false;
     m_refusedInRow = 0;
 
     // Its status line already reads "data waiting" before the boot load, so
@@ -134,6 +135,9 @@ Sct3258::BootResult Sct3258::boot(std::span<const std::uint8_t> blob, std::uint8
 
 void Sct3258::send(std::uint8_t type, std::span<const std::uint8_t> fields)
 {
+    if (m_resting) {
+        wake();
+    }
     std::uint8_t packet[6 + Packet::MaxFields + 1];
     const std::size_t n = fields.size() > Packet::MaxFields ? Packet::MaxFields : fields.size();
     packet[0] = Start[0];
@@ -278,7 +282,8 @@ bool Sct3258::request(std::uint8_t type, std::span<const std::uint8_t> fields, P
     m_parser.reset();
     send(type, fields);
     // Reports may come before the reply, and so may an earlier packet's
-    // late answer; each restarts the wait, a bounded number of times.
+    // late answer, as a rested chip's to the rest; each restarts the wait, a
+    // bounded number of times.
     m_wait = {};
     for (int i = 0; i < MaxStalePackets; ++i) {
         if (!receive(reply, timeoutMs)) {
@@ -364,6 +369,42 @@ void Sct3258::trace(const Packet &packet)
         e.last[0] = packet.fields[packet.length - 2];
         e.last[1] = packet.fields[packet.length - 1];
     }
+}
+
+bool Sct3258::rest(bool codecOn)
+{
+    // The chip goes idle before it answers; the answer comes once it wakes.
+    const std::uint8_t mode = codecOn ? LowPowerIdle : LowPowerIdle | LowPowerCodecOff;
+    const std::uint8_t idle[] = {ChipLowPower, mode};
+    send(TypeControl, idle);
+    m_resting = true;
+    return true;
+}
+
+bool Sct3258::wake()
+{
+    if (!m_resting) {
+        return true;
+    }
+    m_resting = false;
+    // A resting chip is woken before anything else is sent to it. Awake,
+    // it answers the rest first, then the wake: the second answer is
+    // taken here when it comes soon, and dropped by the next request when
+    // it comes later.
+    const std::uint8_t normal[] = {ChipLowPower, LowPowerNormal};
+    // One sent just after the rest can go unanswered, the chip still on its
+    // way to idle: then it is sent again.
+    const int first = control(normal, WakeTryMs);
+    m_wokenAgain = first < 0;
+    const bool woke = (m_wokenAgain ? control(normal) : first) == 0;
+    Packet late;
+    for (int i = 0; i < MaxStalePackets && receive(late, WakeAnswerMs); ++i) {
+        if (!isReport(late)) {
+            break;
+        }
+        keep(late);
+    }
+    return woke;
 }
 
 bool Sct3258::codecWrite(std::uint8_t page, std::uint8_t reg, std::uint8_t value)

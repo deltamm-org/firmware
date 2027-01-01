@@ -47,6 +47,9 @@ enum class BasebandWorkMode : std::uint8_t
 /// - running(): true from a start() that succeeded until the next start()
 ///   or switchOff(); reads no hardware.
 /// - setSpeakerVolume(step, range): 0..SpeakerVolumeSteps, within range.
+/// - muteSpeaker(muted): silences the receive audio without changing the
+///   volume, or lets it through again. Kept across restarts. False unless
+///   the chip runs and took it.
 /// - playTone(hz, ms, percent): a tone on the speaker path at @p percent
 ///   of full scale.
 /// - setAnalog(wide): analog FM; the chip filters and levels the audio in
@@ -77,6 +80,23 @@ enum class BasebandWorkMode : std::uint8_t
 ///   when there is none.
 /// - searchSlot(slot): after the timing of @p slot (1 or 2) was lost, looks
 ///   for it again, keeping the rest of the digital reception as it is.
+/// - stopListening(): before the receiver sleeps, has the digital
+///   reception stop looking for a carrier, keeping its set-up; a sleeping
+///   receiver can pass for one. Also before it looks afresh. False unless
+///   a digital reception is set up and the chip took it.
+/// - listenAgain(): after the receiver slept, or after stopListening(),
+///   has the digital reception look for a carrier and the slots' timing
+///   again, keeping its set-up. False unless a digital reception is set up
+///   and the chip took it.
+/// - rest(audioOn): while the receiver sleeps, puts the chip into a
+///   low-power idle with its audio path off, or kept powered with
+///   @p audioOn: switching the path is heard in a speaker amplifier that
+///   is on. The chip keeps its set-up, a digital reception's included;
+///   the next command wakes it, and listenAgain() has a digital reception
+///   receive again. False unless the chip runs.
+/// - wake(): after the receiver slept, wakes a rested chip with its audio
+///   path, for an FM channel's audio; one awake is left as it is. False
+///   unless the chip runs and took the wake.
 /// - startDigitalCall(settings, lc, transmitHz, timed, level): transmits
 ///   the call's header, then voice from the microphone; with @p timed (a
 ///   repeater's timing just received) in the channel's slot on that
@@ -104,6 +124,7 @@ concept Baseband = requires(T &bb, const T &state, int step, std::uint16_t hz, s
     { bb.info() } -> std::same_as<BasebandInfo>;
     { state.running() } -> std::same_as<bool>;
     { bb.setSpeakerVolume(step, VolumeRange::AllRound) } -> std::same_as<bool>;
+    { bb.muteSpeaker(on) } -> std::same_as<bool>;
     { bb.playTone(hz, ms, percent) } -> std::same_as<bool>;
     { bb.setAnalog(on) } -> std::same_as<bool>;
     { bb.setWorkMode(mode) } -> std::same_as<bool>;
@@ -115,6 +136,10 @@ concept Baseband = requires(T &bb, const T &state, int step, std::uint16_t hz, s
     { bb.setDigital(dmrSettings, receiveHz, receiveHz, on) } -> std::same_as<bool>;
     { bb.nextEvent(event) } -> std::same_as<bool>;
     { bb.searchSlot(step) } -> std::same_as<bool>;
+    { bb.stopListening() } -> std::same_as<bool>;
+    { bb.listenAgain() } -> std::same_as<bool>;
+    { bb.rest(on) } -> std::same_as<bool>;
+    { bb.wake() } -> std::same_as<bool>;
     { bb.startDigitalCall(dmrSettings, lc, receiveHz, on, level) } -> std::same_as<bool>;
     { bb.endDigitalCall(dmrSettings, lc) } -> std::same_as<bool>;
     { bb.wakeRepeater(dmrSettings, receiveHz) } -> std::same_as<bool>;

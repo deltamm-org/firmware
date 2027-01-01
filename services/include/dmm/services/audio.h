@@ -67,7 +67,9 @@ public:
     void setTransmitting(bool on);
 
     /// Keeps the amplifier on between sounds and while the radio transmits
-    /// (true): in an earpiece each switch of it is heard as a pop.
+    /// (true): in an earpiece each switch of it is heard as a pop. The
+    /// receive audio stays connected to it, so it has to be muted between
+    /// calls.
     void setKeepAmplifier(bool on);
 
     bool beeping() const { return m_beeping; }

@@ -130,6 +130,7 @@ public:
     /// Takes effect at once; while the microphone is connected, the
     /// converter's part of it only after that.
     bool setSpeakerVolume(int step, VolumeRange range);
+    bool muteSpeaker(bool muted);
     bool playTone(std::uint16_t hz, std::uint16_t ms, int percent);
     /// Also writes the codec trims if start() could not.
     bool setAnalog(bool wide);
@@ -145,6 +146,14 @@ public:
     bool nextEvent(dmr::Event &event);
     /// False unless the digital reception is set up and the chip took it.
     bool searchSlot(int slot);
+    /// False unless the digital reception is set up and the chip took it.
+    bool stopListening();
+    /// False unless the digital reception is set up and the chip took it.
+    bool listenAgain();
+    /// False unless the chip runs.
+    bool rest(bool audioOn);
+    /// False unless the chip runs and took the wake.
+    bool wake();
     bool startDigitalCall(const dmr::ChannelSettings &settings, const dmr::FullLc &lc, std::uint32_t transmitHz, bool timed,
         PowerLevel level);
     bool endDigitalCall(const dmr::ChannelSettings &settings, const dmr::FullLc &lc);
@@ -173,6 +182,8 @@ private:
     void sendTransmitTrims(std::uint32_t transmitHz, PowerLevel level);
     /// Tells the chip the carrier is gone, then puts it in transmit mode.
     bool leaveReceive();
+    /// The carrier ready value for this board's demodulator.
+    std::uint8_t carrierReady() const;
     bool enterTransmit();
     /// The codec's values for the volume step; the lowest one's when muted.
     const Audio::SpeakerLevel &speakerLevel() const;
@@ -181,6 +192,7 @@ private:
     /// The microphone gain for the current mode, then the transmit writes.
     bool writeTransmit();
     /// The converter's level for the volume, if it changes.
+    bool writeSpeakerDriver();
     bool writeSpeakerConverter();
     void writeTrims(const Trims &trims);
     bool selectVocoder(std::uint8_t vocoder);
@@ -197,6 +209,7 @@ private:
     std::uint8_t m_vocoder = 0;
     bool m_voiceEnhancement = false;
     int m_volumeStep = 0;
+    bool m_speakerMuted = false;
     VolumeRange m_volumeRange = VolumeRange::AllRound;
     // The codec has the transmit levels.
     bool m_transmitLevels = false;
@@ -206,6 +219,9 @@ private:
     // The digital receive settings the chip has, so that a retune sends only
     // what changed; m_digitalSet false: send them all.
     bool m_digitalSet = false;
+    // A digital reception rested since it last listened: it is set to
+    // receive again before it listens.
+    bool m_rested = false;
     std::optional<DigitalTrims> m_digitalTrimsSent;
     std::uint8_t m_colourCodeSent = 0;
     int m_digitalMicGainDb = microphone_gain::StandardDb;

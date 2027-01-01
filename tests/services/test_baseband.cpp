@@ -159,6 +159,23 @@ TEST_CASE("a volume step sets the driver gain and the converter from its range")
     CHECK(set(99, VolumeRange::AllRound) == Packets{driver(15)});
     CHECK(set(15, VolumeRange::Indoor) == Packets{converter(0xE8), driver(15)});
 
+    // Muted, the driver stays silent through volume steps, and gets the
+    // last one's gain back; a repeated order sends nothing.
+    const auto mute = [&](bool muted) {
+        chip.packets.clear();
+        CHECK(baseband.muteSpeaker(muted));
+        return chip.packets;
+    };
+    CHECK(mute(false).empty());
+    CHECK(mute(true) == Packets{driver(0x40)});
+    CHECK(mute(true).empty());
+    CHECK(set(4, VolumeRange::Indoor) == Packets{driver(0x40)});
+    CHECK(mute(false) == Packets{driver(4)});
+    CHECK(set(0, VolumeRange::Indoor) == Packets{driver(0x40)});
+    CHECK(mute(true) == Packets{driver(0x40)});
+    CHECK(mute(false) == Packets{driver(0x40)});
+    CHECK(set(15, VolumeRange::Indoor) == Packets{driver(15)});
+
     // While the microphone is connected the converter keeps the transmit
     // level; the volume's comes back after it.
     REQUIRE(baseband.setMicrophone(true));
@@ -310,7 +327,7 @@ TEST_CASE("digital receive: the old reception ends, then vocoder, layer 2, call 
     CHECK(chip.packets[3] == std::vector<std::uint8_t>{0x00, 0x1A, 0x02});
     CHECK(chip.packets[4] == std::vector<std::uint8_t>{0x00, 0x1D, 0xFF});
     CHECK(chip.packets[5] == std::vector<std::uint8_t>{0x00, 0x2F, 0x01});
-    CHECK(chip.packets[6] == std::vector<std::uint8_t>{0x08, 0x79, 0x41, 0x40, 0x43, 0x4C, 0x08});
+    CHECK(chip.packets[6] == std::vector<std::uint8_t>{0x08, 0x79, 0x41, 0x40, 0x43, 0x4D, 0x08});
     CHECK(chip.packets[7] == std::vector<std::uint8_t>{0x08, 0x77, 0x07});
     CHECK(chip.packets[8] == receive);
     CHECK(chip.packets[9] == std::vector<std::uint8_t>{0x08, 0x6F, 0x02}); // the channel's slot alone
@@ -480,6 +497,85 @@ TEST_CASE("a digital retune starts with no carrier heard: reports from before it
     REQUIRE(baseband.nextEvent(e));
     CHECK(e.kind == Kind::CarrierFound);
     CHECK_FALSE(baseband.nextEvent(e));
+}
+
+TEST_CASE("after a sleep the digital reception listens again, its set-up kept")
+{
+    FakeSct3258 chip;
+    FakeBoard board;
+    Sct3258 sct(chip, noDelay);
+    Sct3258Baseband baseband(sct, board, Blob, TestAudio, testTrims);
+    REQUIRE(baseband.start());
+    CHECK_FALSE(baseband.stopListening());
+    CHECK_FALSE(baseband.listenAgain());
+
+    dmm::services::dmr::ChannelSettings settings;
+    settings.slot = 1;
+    REQUIRE(baseband.setDigital(settings, 433'450'000, 433'450'000, true));
+    chip.packets.clear();
+    REQUIRE(baseband.stopListening());
+    REQUIRE(chip.packets.size() == 1);
+    CHECK(chip.packets[0] == std::vector<std::uint8_t>{0x00, 0x19, 0x00});
+    chip.packets.clear();
+    chip.reportsBeforeReply = {{0x30, {0x1B, 0x0C}}}; // a carrier from the sleep
+    REQUIRE(baseband.listenAgain());
+    REQUIRE(chip.packets.size() == 1);
+    CHECK(chip.packets[0] == std::vector<std::uint8_t>{0x00, 0x19, 0x01});
+    dmm::services::dmr::Event e;
+    CHECK_FALSE(baseband.nextEvent(e));
+    // Still set up: a retune with the same settings sends only the
+    // reception's restart.
+    chip.packets.clear();
+    REQUIRE(baseband.setDigital(settings, 433'450'000, 433'450'000, true));
+    CHECK(chip.packets.size() == 5);
+
+    REQUIRE(baseband.setCarrier(false));
+    CHECK_FALSE(baseband.stopListening());
+    CHECK_FALSE(baseband.listenAgain());
+}
+
+TEST_CASE("a rested chip wakes on FM; a rested digital reception is set to receive before it listens again")
+{
+    FakeSct3258 chip;
+    FakeBoard board;
+    Sct3258 sct(chip, noDelay);
+    Sct3258Baseband baseband(sct, board, Blob, TestAudio, testTrims);
+    REQUIRE(baseband.start());
+
+    // On FM the chip rests too, and wakes on its own order; nothing listens.
+    chip.packets.clear();
+    REQUIRE(baseband.rest(false));
+    REQUIRE(baseband.wake());
+    REQUIRE(chip.packets.size() == 2);
+    CHECK(chip.packets[0] == std::vector<std::uint8_t>{0x00, 0x15, 0x14});
+    CHECK(chip.packets[1] == std::vector<std::uint8_t>{0x00, 0x15, 0x00});
+    CHECK_FALSE(baseband.listenAgain());
+    chip.packets.clear();
+    REQUIRE(baseband.wake()); // awake already: nothing sent
+    CHECK(chip.packets.empty());
+
+    dmm::services::dmr::ChannelSettings settings;
+    settings.slot = 1;
+    REQUIRE(baseband.setDigital(settings, 433'450'000, 433'450'000, true));
+    REQUIRE(baseband.stopListening());
+    chip.packets.clear();
+    REQUIRE(baseband.rest(false));
+    REQUIRE(baseband.listenAgain());
+    REQUIRE(chip.packets.size() == 4);
+    CHECK(chip.packets[0] == std::vector<std::uint8_t>{0x00, 0x15, 0x14});
+    CHECK(chip.packets[1] == std::vector<std::uint8_t>{0x00, 0x15, 0x00});
+    CHECK(chip.packets[2] == std::vector<std::uint8_t>{0x00, 0x18, 0x01, 0x00, 0x00});
+    CHECK(chip.packets[3] == std::vector<std::uint8_t>{0x00, 0x19, 0x01});
+    // With the audio path kept on, only the chip idles.
+    chip.packets.clear();
+    REQUIRE(baseband.rest(true));
+    REQUIRE(baseband.listenAgain());
+    REQUIRE(chip.packets.size() == 4);
+    CHECK(chip.packets[0] == std::vector<std::uint8_t>{0x00, 0x15, 0x04});
+    // Without a rest in between, only the carrier.
+    chip.packets.clear();
+    REQUIRE(baseband.listenAgain());
+    CHECK(chip.packets.size() == 1);
 }
 
 TEST_CASE("the chip's reports become DMR events")

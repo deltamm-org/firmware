@@ -43,7 +43,10 @@ void Speaker::apply()
 {
     const bool amplifier = m_beeping || m_receive || m_keepAmplifier;
     // A beep is mixed in over receive audio, which keeps playing.
-    const bool route = m_receive;
+    // Kept on, the amplifier also stays connected to the receive audio,
+    // muted between calls: an open input picks up more of the received
+    // signal.
+    const bool route = m_receive || m_keepAmplifier;
     // Off: amplifier first, then the route. On: route first, then amplifier.
     if (!amplifier && m_amplifier) {
         m_hardware.setAmplifier(false);

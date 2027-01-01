@@ -60,6 +60,7 @@ public:
         Idle,
         Receive,
         Transmit,
+        PowerDown, // deep sleep, see powerDown(); leave it by powerUp()
     };
 
     /// What a GPIO pin does: two bits per pin in the GPIO register.
@@ -177,6 +178,13 @@ public:
     /// drive and gain settings for that direction.
     void setMode(Mode mode);
     Mode mode() const { return m_mode; }
+    /// Deep sleep: from idle, receive or transmit, the chip powers down all
+    /// but its registers, which it keeps (programming guide). powerUp()
+    /// before any other mode.
+    void powerDown();
+    /// Back from powerDown() to idle, with the wait the chip needs before it
+    /// receives or transmits. Nothing when not powered down.
+    void powerUp(void (*sleepMs)(unsigned));
 
     /// Squelch opens above @p openDbm and closes below @p closeDbm.
     void setSquelch(int openDbm, int closeDbm);

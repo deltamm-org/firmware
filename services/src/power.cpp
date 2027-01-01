@@ -3,17 +3,41 @@
 
 #include "dmm/services/power.h"
 
+#include <cstddef>
+
 namespace dmm::services::power {
 
 namespace {
 
+constexpr auto Reasons = static_cast<std::size_t>(AwakeReason::Count);
+
 os::Mutex stateLock;
 std::uint32_t held = 0;
-os::Ticks lastBusy = 0;
+os::Ticks lastActivity = 0;
+os::Ticks lastRelease[Reasons] = {};
+// Reasons released at least once; the others have no release time.
+std::uint32_t released = 0;
 
 constexpr std::uint32_t bit(AwakeReason reason)
 {
     return 1u << static_cast<unsigned>(reason);
+}
+
+// Under stateLock. Idle since the last activity or the last release of a
+// reason that counts; 0 while one is held.
+os::Ticks idleCounting(std::uint32_t counted)
+{
+    if ((held & counted) != 0) {
+        return 0;
+    }
+    const os::Ticks now = os::nowMs();
+    os::Ticks idle = now - lastActivity;
+    for (std::size_t i = 0; i < Reasons; ++i) {
+        if ((counted & released & (1u << i)) != 0 && now - lastRelease[i] < idle) {
+            idle = now - lastRelease[i];
+        }
+    }
+    return idle;
 }
 
 } // namespace
@@ -23,8 +47,6 @@ std::string_view name(AwakeReason reason)
     switch (reason) {
     case AwakeReason::Transmit:
         return "transmit";
-    case AwakeReason::Carrier:
-        return "carrier";
     case AwakeReason::Call:
         return "call";
     case AwakeReason::Scan:
@@ -53,9 +75,8 @@ void release(AwakeReason reason)
     stateLock.lock();
     if ((held & bit(reason)) != 0) {
         held &= ~bit(reason);
-        if (held == 0) {
-            lastBusy = os::nowMs();
-        }
+        lastRelease[static_cast<std::size_t>(reason)] = os::nowMs();
+        released |= bit(reason);
     }
     stateLock.unlock();
 }
@@ -76,14 +97,22 @@ std::uint32_t heldMask()
 void activity()
 {
     stateLock.lock();
-    lastBusy = os::nowMs();
+    lastActivity = os::nowMs();
     stateLock.unlock();
 }
 
 os::Ticks idleForMs()
 {
     stateLock.lock();
-    const os::Ticks idle = held != 0 ? 0 : os::nowMs() - lastBusy;
+    const os::Ticks idle = idleCounting(~0u);
+    stateLock.unlock();
+    return idle;
+}
+
+os::Ticks idleForMs(AwakeReason ignored)
+{
+    stateLock.lock();
+    const os::Ticks idle = idleCounting(~bit(ignored));
     stateLock.unlock();
     return idle;
 }

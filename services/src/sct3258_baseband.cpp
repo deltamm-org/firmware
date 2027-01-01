@@ -26,10 +26,13 @@ constexpr std::uint8_t ProcessAnalog = Sct3258::ProcessAnalog;
 // reverse channel (repeaters work with it too), no voice delay; four good
 // access channel bursts before the slot counts as verified, so one burst
 // misread from noise cannot lock a wrong slot timing; three repeated LC
-// headers; every CSBK and idle burst reported (beacons are idle bursts).
-// Bit 6 of the second and fourth bytes and bit 3 of the last byte are set
-// too.
-constexpr std::uint8_t CallOptions[] = {Sct3258::DmrCallOption, 0x41, 0x40, 0x43, 0x4C, 0x08};
+// headers; every CSBK and idle burst reported (beacons are idle bursts),
+// and every LC header, also one the same as the last: otherwise an over
+// with the caller and target of the one before loses its header. That is
+// bit 0 of the fourth byte, measured: bit 1 repeats instead each
+// terminator through a repeater's hang time. Bit 6 of the second and
+// fourth bytes and bit 3 of the last byte are set too.
+constexpr std::uint8_t CallOptions[] = {Sct3258::DmrCallOption, 0x41, 0x40, 0x43, 0x4D, 0x08};
 // How long the chip may take to switch between receive and transmit.
 constexpr unsigned SwitchMs = 500;
 // The first wait for a carrier off: the chip's 40 ms answer time and a margin.
@@ -197,6 +200,7 @@ bool Sct3258Baseband::start()
 {
     // Anything else the chip is told may change its receive set-up.
     m_digitalSet = false;
+    m_rested = false;
     m_info = {};
     if (m_blob.empty()) {
         return fail("this build has no boot program (configure with DMM_STOCK_FIRMWARE)");
@@ -265,8 +269,24 @@ bool Sct3258Baseband::setSpeakerVolume(int step, VolumeRange range)
     }
     // The transmitted voice passes the converter too: its level stays.
     const bool converter = m_transmitLevels || writeSpeakerConverter();
-    const std::uint8_t driver = step <= 0 ? m_audio.speakerMuted : speakerLevel().driver;
-    return m_chip.codecWrite(m_audio.speakerDriver.page, m_audio.speakerDriver.reg, driver) && converter;
+    return writeSpeakerDriver() && converter;
+}
+
+bool Sct3258Baseband::muteSpeaker(bool muted)
+{
+    if (m_speakerMuted == muted) {
+        return m_info.running;
+    }
+    m_speakerMuted = muted;
+    // Not taken once, it is sent again: a speaker left muted loses a call.
+    return m_info.running && (writeSpeakerDriver() || writeSpeakerDriver());
+}
+
+bool Sct3258Baseband::writeSpeakerDriver()
+{
+    const bool muted = m_speakerMuted || m_volumeStep <= 0;
+    const std::uint8_t driver = muted ? m_audio.speakerMuted : speakerLevel().driver;
+    return m_chip.codecWrite(m_audio.speakerDriver.page, m_audio.speakerDriver.reg, driver);
 }
 
 bool Sct3258Baseband::writeSpeakerConverter()
@@ -454,8 +474,7 @@ bool Sct3258Baseband::setDigital(
     // slot's calls would reach the vocoder too. Direct: both slots.
     const std::uint8_t slot[] = {Sct3258::DmrCallSlot, repeater ? static_cast<std::uint8_t>(settings.slot == 2 ? 2 : 1) : BothSlots};
     const std::uint8_t work[] = {Sct3258::WorkMode, Sct3258::WorkReceive, 0, 0};
-    const std::uint8_t carrier[] = {
-        Sct3258::CarrierReady, m_audio.demodulatorInverted ? CarrierReadyReversed : CarrierReady};
+    const std::uint8_t carrier[] = {Sct3258::CarrierReady, carrierReady()};
     if ((full || cc[1] != m_colourCodeSent) && m_chip.control(Sct3258::TypeDmr, cc) != 0) {
         return false;
     }
@@ -467,6 +486,7 @@ bool Sct3258Baseband::setDigital(
     // during the set-up came before it, from the reception left.
     m_chip.dropReports();
     m_digitalSet = true;
+    m_rested = false;
     m_digitalTrimsSent = trims;
     m_colourCodeSent = cc[1];
     return true;
@@ -662,6 +682,11 @@ bool Sct3258Baseband::sendFirstFrame(std::uint8_t colourCode, std::uint8_t prope
     return false;
 }
 
+std::uint8_t Sct3258Baseband::carrierReady() const
+{
+    return m_audio.demodulatorInverted ? CarrierReadyReversed : CarrierReady;
+}
+
 bool Sct3258Baseband::leaveReceive()
 {
     // No carrier any more: the chip is told before it transmits, retunes or
@@ -708,10 +733,67 @@ bool Sct3258Baseband::searchSlot(int slot)
     if (!m_info.running || !m_digitalSet) {
         return false;
     }
-    const std::uint8_t ready = m_audio.demodulatorInverted ? CarrierReadyReversed : CarrierReady;
     const std::uint8_t carrier[] = {
-        Sct3258::CarrierReady, static_cast<std::uint8_t>(ready | (slot == 2 ? CarrierSearchSlot2 : CarrierSearchSlot1))};
+        Sct3258::CarrierReady, static_cast<std::uint8_t>(carrierReady() | (slot == 2 ? CarrierSearchSlot2 : CarrierSearchSlot1))};
     return m_chip.control(carrier) == 0;
+}
+
+bool Sct3258Baseband::stopListening()
+{
+    // Carrier not ready: the chip takes the output of a receiver switched
+    // off for a carrier, and then reports none when a real one comes.
+    if (!m_info.running || !m_digitalSet) {
+        return false;
+    }
+    const std::uint8_t carrier[] = {Sct3258::CarrierReady, 0};
+    return m_chip.control(carrier) == 0;
+}
+
+bool Sct3258Baseband::rest(bool audioOn)
+{
+    if (!m_info.running) {
+        return false;
+    }
+    m_chip.rest(audioOn);
+    m_rested = m_digitalSet;
+    return true;
+}
+
+bool Sct3258Baseband::wake()
+{
+    if (!m_info.running) {
+        return false;
+    }
+    const bool rested = m_chip.resting();
+    const bool woke = m_chip.wake();
+    if (rested && woke && m_chip.wokenAgain()) {
+        log::debug("baseband") << "woke on the second try";
+    }
+    return woke;
+}
+
+bool Sct3258Baseband::listenAgain()
+{
+    if (!m_info.running || !m_digitalSet) {
+        return false;
+    }
+    // Woken from its idle, the chip receives again only once told to.
+    if (m_rested) {
+        const std::uint8_t work[] = {Sct3258::WorkMode, Sct3258::WorkReceive, 0, 0};
+        if (m_chip.control(work) != 0) {
+            return false;
+        }
+        m_rested = false;
+    }
+    // Carrier ready, as at the end of the set-up: the chip looks for a
+    // carrier and the slots' timing again.
+    const std::uint8_t carrier[] = {Sct3258::CarrierReady, carrierReady()};
+    if (m_chip.control(carrier) != 0) {
+        return false;
+    }
+    // Reports set aside during the request came from before it.
+    m_chip.dropReports();
+    return true;
 }
 
 bool Sct3258Baseband::setVoiceEnhancement(bool on)

@@ -57,7 +57,10 @@ covers the keypad, side keys and knob, with auto lock and forced lock.
 **Audio.** The volume knob goes from very quiet to loud, the same on FM
 and DMR, or follows the codeplug's maximum volume. Microphone gain in dB
 for FM and for DMR, or the codeplug's levels. The speaker amplifier can
-stay on between sounds, so an earpiece does not pop.
+stay on between sounds, so an earpiece does not pop. A faint hiss, and the
+buzz of DMR signals, are then heard between calls too, and battery save is
+audible: they come and go as the receiver sleeps. For a steady sound, turn
+battery save off.
 
 **Text input.** Text written on the keypad as on classic mobile phones,
 with predictive text in English and, when chosen at build time, Finnish:
@@ -67,9 +70,13 @@ feature needs text, Menu > Tools > Text input tries it out
 (`docs/predictive-text.md`).
 
 **Battery.** Battery save cycles the receiver while the radio is idle,
-with the codeplug's setting, and the backlight goes off after its light
-time. A battery monitor, and auto power-off after a time without use
-(set from the console for now).
+whether its screen is lit or not, on FM and DMR channels, with the
+codeplug's setting: it looks for a signal about every 360 ms (180 ms with
+Fast wake) and sleeps in between, so the start of a call may be missed: up
+to about half a second on FM, more on a channel that opens on a tone, and
+up to about a second on DMR, which also waits for the slot timing. The
+backlight goes off after its light time. A battery monitor, and auto
+power-off after a time without use (set from the console for now).
 
 **GPS.** The built-in receiver, on or off with the codeplug's setting or
 from the menu, using the satellite systems the codeplug or the menu
